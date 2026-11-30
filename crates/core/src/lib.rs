@@ -18,6 +18,7 @@ pub mod lines;
 pub mod locking;
 pub mod macos_keychain;
 pub mod mappings;
+pub mod migrations;
 pub mod models;
 pub mod oauth;
 pub mod pace;
@@ -34,6 +35,7 @@ pub mod subscription;
 pub mod switcher;
 #[cfg(test)]
 pub(crate) mod testlog;
+pub mod transfer;
 pub mod update_check;
 pub mod usage_store;
 

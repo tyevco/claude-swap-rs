@@ -132,6 +132,16 @@ impl Keychain for SecurityKeychain {
         }
     }
 
+    /// The read under `timeout` instead of [`TIMEOUT`].
+    fn get_waiting(
+        &self,
+        service: &str,
+        account: &str,
+        timeout: Duration,
+    ) -> Result<Option<String>> {
+        self.clone().with_timeout(timeout).get(service, account)
+    }
+
     /// Attribute-only lookup: nothing is decrypted, so it can never prompt.
     /// Never fails: a timeout or error reads as "not there" ("couldn't tell").
     fn exists(&self, service: &str, account: &str) -> bool {
