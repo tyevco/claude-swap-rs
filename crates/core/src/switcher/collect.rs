@@ -639,8 +639,14 @@ impl Switcher {
                 recent_429: before.is_some_and(|b| b.recent_429(now)),
                 now,
             };
-            let (next, interval) =
-                poll_policy::plan_after_fetch(&input, &mut poll_policy::random_unit);
+            // Tests plan without jitter (the rng midpoint), as the Python
+            // suite's autouse `_deterministic_poll_jitter` does, so cadence
+            // tests are clock-exact; `poll_policy`'s tests cover the jitter.
+            #[cfg(not(test))]
+            let mut rng = poll_policy::random_unit;
+            #[cfg(test)]
+            let mut rng = || 0.5;
+            let (next, interval) = poll_policy::plan_after_fetch(&input, &mut rng);
             plans.insert(num.clone(), (Some(next), Some(interval)));
         }
         plans
