@@ -25,10 +25,12 @@ pub mod poll_policy;
 pub mod printer;
 pub mod process_detection;
 pub mod pyjson;
+pub mod session;
 pub mod settings;
 pub mod signin;
 pub mod spawn;
 pub mod subscription;
+pub mod switcher;
 #[cfg(test)]
 pub(crate) mod testlog;
 pub mod usage_store;

@@ -46,9 +46,33 @@ pub enum Error {
     /// A credential could not be written.
     #[error("{0}")]
     CredentialWrite(String),
+
     /// A settings value or file that `cswap config` refuses to use.
     #[error("{0}")]
     Config(String),
+
+    /// An identifier names no managed account.
+    #[error("{0}")]
+    AccountNotFound(String),
+
+    /// An argument cswap refuses before touching anything (a bad alias, a
+    /// slot number out of range, swapping an account with itself).
+    #[error("{0}")]
+    Validation(String),
+
+    /// A value a strict validator refused (Python's `ValueError`), raised
+    /// before any write.
+    #[error("{0}")]
+    InvalidValue(String),
+
+    /// A session-mode Claude Code instance, or what cswap cannot tell about
+    /// one, blocks the operation.
+    #[error("{0}")]
+    Session(String),
+
+    /// A switch, or an account mutation, refused or failed.
+    #[error("{0}")]
+    Switch(String),
 
     /// A sign-in run through Claude Code did not produce a usable login.
     #[error("{0}")]

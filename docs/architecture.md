@@ -45,6 +45,8 @@ auto-switch) that this codebase reproduces.
 | `poll_policy` | `poll_policy.py` | Usage-endpoint cadence: intervals, 429 backoff, scoped-probe pauses |
 | `usage_store` | `usage_store.py` | `UsageStore`: `cache/usage.json` per-account readings and fetch state; leases (`reserve`/`record`), backoff, dead-token strikes, imported-reading holds |
 | `subscription` | `subscription.py` | Plan label and expiry from `/api/oauth/profile`; `PlanStore` (`subscription_plans.json`) paced on its own clock |
+| `session` | `session.py` (profile helpers only) | Session profile paths, the stale marker, profile credential and identity reads, liveness; `SessionManager` not yet ported |
+| `switcher` | `switcher.py` (`ClaudeAccountSwitcher`, in slices) | `Switcher`: the roster (`sequence.json`), aliases, per-slot backups, swap/move, per-account policy (`disabled`, `fallback`, `threshold`, `priority`), usage and plan glue; the module doc lists what is not yet ported |
 
-Not yet ported: `snapshot_source`, `switcher`, `autoswitch`, `session`, `transfer`, `migrations`,
-`update_check`.
+Not yet ported: `snapshot_source`, the rest of `switcher` and `session`, `autoswitch`, `transfer`,
+`migrations`, `update_check`.
