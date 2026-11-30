@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::clock::{Clock, FakeClock, SystemClock};
 use crate::keychain::{Keychain, MemoryKeychain};
+use crate::macos_keychain::SecurityKeychain;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,16 +90,23 @@ impl std::fmt::Debug for Env {
 impl Env {
     /// The real environment of this process.
     ///
-    /// The Keychain starts in memory; the credential store port swaps in the
-    /// `security`-backed one on macOS.
+    /// On macOS the Keychain is the login Keychain through `/usr/bin/security`
+    /// ([`SecurityKeychain`]). Elsewhere it is an empty in-memory stand-in:
+    /// the credential store never routes to a Keychain off macOS, so nothing
+    /// is ever stored there.
     pub fn from_process() -> Self {
         let vars: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
         let platform = Platform::detect(&vars);
+        let keychain: Arc<dyn Keychain> = if platform == Platform::MacOs {
+            Arc::new(SecurityKeychain::default())
+        } else {
+            Arc::new(MemoryKeychain::new())
+        };
         Env {
             home: std::env::home_dir().unwrap_or_else(|| PathBuf::from(".")),
             platform,
             network: NetworkPolicy::Any,
-            keychain: Arc::new(MemoryKeychain::new()),
+            keychain,
             clock: Arc::new(SystemClock),
             vars,
             sandbox: None,

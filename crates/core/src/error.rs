@@ -29,6 +29,24 @@ pub enum Error {
     #[error("keychain: {0}")]
     KeychainTimeout(String),
 
+    /// A Keychain read skipped inside the failure cooldown rather than run.
+    /// Treated as "unreadable" like [`Error::Keychain`], but not logged as a
+    /// new failure each time.
+    #[error("keychain: {0}")]
+    KeychainBackedOff(String),
+
+    /// A credential operation failed (a strict clear could not assure emptiness).
+    #[error("{0}")]
+    Credential(String),
+
+    /// A credential could not be read.
+    #[error("{0}")]
+    CredentialRead(String),
+
+    /// A credential could not be written.
+    #[error("{0}")]
+    CredentialWrite(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

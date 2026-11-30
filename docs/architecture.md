@@ -29,8 +29,10 @@ auto-switch) that this codebase reproduces.
 | `macos_keychain` | `macos_keychain.py` | `SecurityKeychain`: the `Keychain` trait over `/usr/bin/security` |
 | `spawn` | `spawn.py` | Helper processes with a timeout |
 | `paths` | `paths.py` | Claude Code's config and credential paths, the backup root, legacy migration |
+| `credentials` | `credentials.py` (+ `session.keychain_service_name`, `_keychain_services`) | `CredentialStore`: active credential read/write routing, managed API keys, per-account backups and `.prev`, the unclaimed stash, Keychain capability and backoff |
+| `pyjson` | `json.dumps` | JSON text byte-for-byte as Python writes it (compact and `indent=2`, `ensure_ascii`) |
 
-Not yet ported: `credentials`,
+Not yet ported:
 `process_detection`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
 `pace`, `snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `settings`,
 `autoswitch`, `signin`, `session`, `mappings`, `transfer`, `migrations`, `update_check`.
