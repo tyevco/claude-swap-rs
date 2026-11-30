@@ -3,8 +3,8 @@
 //! credential store, the usage store and session profiles. Ports
 //! `switcher.py` (`ClaudeAccountSwitcher`).
 //!
-//! The Python class is about 9,100 lines; it is ported in slices. Method
-//! groups live in submodules, each an `impl Switcher` block:
+//! The Python class is about 9,100 lines. Method groups live in submodules,
+//! each an `impl Switcher` block:
 //!
 //! | Submodule | Python method group |
 //! |---|---|
@@ -22,17 +22,18 @@
 //! | [`slots`] | renumbering: `swap_accounts`, `_read_backup_or_abort`, `_swap_accounts_locked`, `_delete_config_backup`, `_discard_staging`, `_stage_overlap_material`, `_swap_session_dirs`, `_rollback_swap`, `move_account`, `_relocate_locked` |
 //! | [`usage`] | usage and plan glue: `usage_entries_by_account`, `_subscription_store`, `_stored_subscription_plans`, `_plans_for_pass`, `refresh_subscription_plans`, `_collect_subscription_plans`, `accounts_snapshot`, `usage_fetch_stamps`, `set/clear_poll_policy_inputs`, `_poll_policy_inputs`, `_usage_settings`, `_probe_options` |
 //! | [`add`] | `add_account`, `add_account_from_token`, `remove_account` |
-//! | [`login`] | `login_account`, `_store_sign_in`, `_OTHER_ACCOUNT_HINT`; `_activate_stored_login` is declared here as a stub (slice 4) |
+//! | [`login`] | `login_account`, `_store_sign_in`, `_OTHER_ACCOUNT_HINT` |
 //! | [`refresh`] | `_fetch_active_usage`, `_resync_rotated_backup`, the `_provenance_warned` / `_probe_verdicts` state |
 //! | [`collect`] | the usage collector: `_build_accounts_info`, `_static_usage_sentinel`, `_fetch_account_usage`, `_read_only_fetch`, `_run_usage_fetches`, `_collect_usage_entries`, `_active_login_replaced`, `_save_active_login`, `_slot_token_dead`, `_entry_token_dead`, `_plans_after_fetch`, `_replan_new_active`, `_usage_by_account` |
 //! | [`select`] | `_warn_inert_models`, `_select_best_switchable` (with fallback accounts), `_duplicate_account_warnings`, `_lockstep_usage_warnings`, `_build_list_payload` |
+//! | [`list`] | `list_accounts`, `_active_account_usage`, `_build_status_payload`, `status`, `_first_run_setup` |
+//! | [`switch`] | `_switch_result_from_op`, `_switch_noop`, `switch` (with fallback accounts), `switch_to` |
+//! | [`perform`] | the switch transaction: `_live_matches_slot_backup`, `_self_switch_action`, `_prefetch_live_identity`, `_classify_outgoing_credential`, `_attribute_live_credential`, `_verdict_without_identity`, `_stash_live_credential`, `_rescue_foreign_successor`, `_read_target_credentials`, `_perform_switch`, `_activate_stored_login`, `_print_switch_followup`, `SwitchTransaction.rollback` |
+//! | [`purge`] | `_quarantined_history_files`, `purge` |
 //! | [`policy`] | per-account policy: `switchable_account_numbers`, `_disabled_from_data`, `USER_ACCOUNT_SETTINGS`, `_carried_settings`, `_policy_from_data`, `account_policies`, `is_account_disabled`, `disabled_account_numbers`, `_resolve_for_policy_write`, `set_account_threshold`, `set_account_priority`, `set_account_disabled`, `account_kind_for`, and the fallback account (below) |
 //!
-//! Slices 1 to 3 cover `switcher.py` up to `list_accounts` (line ~6,859);
-//! some later-defined methods (roster lookups, the session-profile lifecycle)
-//! came early with slice 1. Later slices must not port any of these again.
-//! Every network call goes through `post_refresh` / `post_refresh_with`,
-//! `fetch_oauth_profile`, `try_fetch_usage` (the `oauth` field's
+//! `switcher.py` is ported whole. Every network call goes through
+//! `post_refresh` / `post_refresh_with`, `fetch_oauth_profile`, `try_fetch_usage` (the `oauth` field's
 //! [`OAuthClient`]) or `run_signin`, which the test suite replaces. None runs
 //! under the store's lock; the active account's refresh POST is the one
 //! request made under a lock (cswap's account lock and Claude Code's
@@ -50,21 +51,13 @@
 //! fallback accounts; a disabled fallback account is simply disabled.
 //! [`Switcher::select_best_switchable`] ranks the primaries first and falls
 //! back to the fallback accounts only when no primary helps (see its doc);
-//! `switch`'s rotation (slice 4) is still to learn the same.
+//! `switch`'s rotation and its fresh-machine path do the same (see
+//! [`switch`]). An explicit `switch_to` may always name a fallback account.
 //!
-//! ## Not yet ported (later slices)
+//! ## Not ported here
 //!
-//! - Absent: `list_accounts` (line ~6,859) and everything after it in
-//!   `switcher.py`: `status`, `_first_run_setup`, `switch`, `switch_to`,
-//!   `purge`, `_classify_outgoing_credential`, `_rescue_foreign_successor`,
-//!   `_perform_switch`, `SwitchTransaction.rollback`.
-//! - Declared as a stub returning [`Error::Switch`]`("not yet ported:
-//!   _activate_stored_login")`: [`Switcher::activate_stored_login`] in
-//!   [`login`]. Until it lands, `login` renewing the live account's login
-//!   updates the slot and then fails with the "run `cswap switch N --force`"
-//!   error.
-//! - `__init__`'s `setup_logging` (the CLI's job) and `run_migrations` (the
-//!   `migrations` module is not ported) are not run by [`Switcher::new`].
+//! `__init__`'s `setup_logging` (the CLI's job) and `run_migrations` (the
+//! `migrations` module is not ported) are not run by [`Switcher::new`].
 
 pub mod add;
 pub mod collect;
@@ -75,13 +68,17 @@ pub mod format;
 pub mod grant;
 pub mod guards;
 pub mod identity;
+pub mod list;
 pub mod login;
+pub mod perform;
 pub mod policy;
+pub mod purge;
 pub mod refresh;
 pub mod roster;
 pub mod select;
 pub mod sessions;
 pub mod slots;
+pub mod switch;
 pub mod unclaimed;
 pub mod usage;
 pub mod verdict;
@@ -102,10 +99,11 @@ use crate::oauth::OAuthClient;
 use crate::paths::{backup_root, legacy_backup_root, migrate_legacy_backup_dir};
 use crate::settings::UsageSettings;
 use crate::usage_store::UsageStore;
-use crate::{Env, Error, Result};
+use crate::{Env, Result};
 
 pub use console::Console;
 pub use format::{ERROR_NOTES, SENTINEL_NOTES, TOKEN_PLACEHOLDER_DOMAIN};
+pub use perform::{Outgoing, Provenance, SelfSwitch, SwitchOp};
 pub use usage::{AccountInfoRow, PollInputs};
 
 /// `settings.json` and `settings.local.json` modification times: the key the
@@ -323,7 +321,7 @@ impl Switcher {
         crate::signin::run(&self.env, &self.backup_dir, opts)
     }
 
-    /// Take cswap's account lock (10 s wait, [`Error::Lock`] when held).
+    /// Take cswap's account lock (10 s wait, [`crate::Error::Lock`] when held).
     pub(crate) fn account_lock(&self) -> Result<crate::locking::FileLock> {
         self.fault(Fault::AccountLock)?;
         crate::locking::FileLock::hold(&self.env, &self.lock_file, crate::locking::DEFAULT_TIMEOUT)
@@ -388,13 +386,10 @@ pub(crate) enum Fault<'a> {
     },
     /// Writing an unclaimed-stash entry.
     WriteUnclaimed,
+    /// Writing the live (active) credential.
+    WriteCredentials,
     /// Removing an unclaimed-stash entry.
     RemoveUnclaimed {
         entry_id: &'a str,
     },
-}
-
-/// The error for a method a later slice ports.
-pub(crate) fn not_yet_ported(name: &str) -> Error {
-    Error::Switch(format!("not yet ported: {name}"))
 }

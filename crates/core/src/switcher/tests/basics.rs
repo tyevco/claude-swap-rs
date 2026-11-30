@@ -727,21 +727,6 @@ fn usage_fetch_stamps_read_the_store_without_fetching() {
 }
 
 #[test]
-fn later_slice_methods_say_so() {
-    let h = Harness::new();
-    h.write_sequence(&sample_sequence_data());
-    let data = h.seq();
-    let identity = ("account1@example.com".to_owned(), String::new());
-    let err =
-        h.sw.activate_stored_login(&data, "1", &identity, &mut Vec::new())
-            .unwrap_err();
-    assert!(
-        matches!(&err, Error::Switch(m) if m.starts_with("not yet ported: _")),
-        "{err}"
-    );
-}
-
-#[test]
 fn stored_plans_need_a_valid_record() {
     let h = Harness::new();
     h.sw.setup_directories().unwrap();

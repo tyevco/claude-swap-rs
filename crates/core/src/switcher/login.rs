@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::add::sequence_insert;
 use super::roster::{SequenceData, record_of, str_field, touch};
-use super::{Switcher, TOKEN_PLACEHOLDER_DOMAIN, not_yet_ported};
+use super::{Switcher, TOKEN_PLACEHOLDER_DOMAIN};
 use crate::claude_locks::{self, claude_config_lock, claude_credentials_lock};
 use crate::models::{get_timestamp, normalize_alias};
 use crate::signin::{SignIn, SignInOptions};
@@ -188,10 +188,16 @@ impl Switcher {
             let stored =
                 self.store_sign_in(&result, &credentials, target.as_deref(), alias.as_deref())?;
             if let (SignInOutcome::Updated, Some(num), true) = (stored.0, &stored.1, stored.2) {
-                let data = self.get_sequence_data()?.unwrap_or_default();
-                if let Err(e) =
-                    self.activate_stored_login(&data, num, &identity, &mut activation_warnings)
-                {
+                let mut data = self.get_sequence_data()?.unwrap_or_default();
+                if let Err(e) = self.activate_stored_login(
+                    &mut data,
+                    num,
+                    Some(&identity),
+                    Some(num),
+                    true,
+                    false,
+                    &mut activation_warnings,
+                ) {
                     // A failed write included: the slot holds the new login
                     // either way, and the message below says how to finish.
                     activation_error = Some(e);
@@ -420,19 +426,6 @@ impl Switcher {
         touch(self, data);
         self.write_json(&self.sequence_file, data)?;
         Ok((SignInOutcome::Added, Some(account_num), is_live))
-    }
-
-    /// Rewrite the live login from a slot's stored one (Python's
-    /// `_activate_stored_login` with `force_activate=True,
-    /// emit_output=False`). **Not yet ported** (slice 4, with `switch`).
-    pub fn activate_stored_login(
-        &self,
-        _data: &SequenceData,
-        _account_num: &str,
-        _identity: &(String, String),
-        _warnings_out: &mut Vec<String>,
-    ) -> Result<()> {
-        Err(not_yet_ported("_activate_stored_login"))
     }
 }
 

@@ -129,7 +129,7 @@ impl Switcher {
     /// Whether `num`'s usage is at or over its own switch line (its
     /// per-account threshold, else the global one; the weekly line for the
     /// weekly windows). Unknown usage is not over.
-    fn over_its_line<S: AsRef<str>>(
+    pub(crate) fn over_its_line<S: AsRef<str>>(
         &self,
         data: &SequenceData,
         num: &str,

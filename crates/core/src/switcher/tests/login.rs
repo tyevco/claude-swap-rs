@@ -1,7 +1,7 @@
 //! `cswap login`. Ports `test_login_account.py`. Python patches
-//! `signin.run`; here [`Harness::on_signin`] returns the sign-in. The cases
-//! that renew the live account's login (`_activate_stored_login`) stay with
-//! slice 4, which ports that method; the refusal before it is covered here.
+//! `signin.run`; here [`Harness::on_signin`] returns the sign-in. Python
+//! replaces `_activate_stored_login` with a mock in the live-renewal cases;
+//! here the real activation runs and its effects are asserted.
 
 use std::sync::{Arc, Mutex};
 
@@ -425,15 +425,126 @@ fn the_live_account_with_a_healthy_login_is_left_alone() {
 }
 
 #[test]
-fn renewing_the_live_account_reports_the_unported_activation() {
-    // `_activate_stored_login` arrives with slice 4; until then the slot is
-    // updated and the error says what to run.
+fn renewing_the_live_account_rewrites_the_live_login_from_the_slot() {
     let h = setup(Some(A), &[(1, A)]);
+    h.sw.write_credentials(&creds("live-old")).unwrap();
+    login(&h, Some(sign_in(A, "new")), Some("1")).unwrap();
+    assert_eq!(stored(&h, "1", "a@example.com"), creds("new"));
+    assert_eq!(h.sw.read_credentials().unwrap(), creds("new"));
+    let live: Value =
+        serde_json::from_str(&std::fs::read_to_string(h.home.join(".claude.json")).unwrap())
+            .unwrap();
+    assert_eq!(live["oauthAccount"]["emailAddress"], "a@example.com");
+    assert_eq!(live["numStartups"], 7);
+    assert_eq!(h.seq()["activeAccountNumber"], json!(1));
+    assert!(h.stdout().contains("Claude Code now uses the new login"));
+    // The replaced live login was kept in a safety copy.
+    assert_eq!(h.sw.list_unclaimed_credentials().len(), 1);
+}
+
+#[test]
+fn a_dead_live_account_is_repaired_without_naming_it() {
+    let h = setup(Some(A), &[(1, A)]);
+    h.sw.write_credentials(&creds("live-old")).unwrap();
+    kill(&h, "1", A);
+    login(&h, Some(sign_in(A, "new")), None).unwrap();
+    assert_eq!(stored(&h, "1", "a@example.com"), creds("new"));
+    assert_eq!(h.sw.read_credentials().unwrap(), creds("new"));
+}
+
+#[test]
+fn a_failed_activation_says_the_slot_was_updated_and_what_to_run() {
+    let h = setup(Some(A), &[(1, A)]);
+    h.sw.write_credentials(&creds("live-old")).unwrap();
+    h.inject(|f| match f {
+        crate::switcher::Fault::WriteCredentials => Err(injected("busy.")),
+        _ => Ok(()),
+    });
     let err = login(&h, Some(sign_in(A, "new")), Some("1")).unwrap_err();
     assert!(
-        matches!(&err, Error::Switch(m) if m.contains("stored login was updated") && m.contains("cswap switch 1 --force"))
+        matches!(&err, Error::Switch(m) if m.contains("stored login was updated")
+            && m.contains("cswap switch 1 --force") && m.contains("busy.")),
+        "{err}"
     );
+    h.heal();
     assert_eq!(stored(&h, "1", "a@example.com"), creds("new"));
+    assert_eq!(h.sw.read_credentials().unwrap(), creds("live-old"));
+}
+
+#[test]
+fn a_switch_right_after_renewing_the_live_account_finds_both_in_step() {
+    let h = setup(Some(A), &[(1, A), (2, B)]);
+    h.sw.write_credentials(&creds("live-old")).unwrap();
+    login(&h, Some(sign_in(A, "new")), Some("1")).unwrap();
+    h.sw.switch_to("2", false, false).unwrap();
+    let slot: Value = serde_json::from_str(&stored(&h, "1", "a@example.com")).unwrap();
+    assert_eq!(slot["claudeAiOauth"]["refreshToken"], "rt-new");
+    assert_eq!(h.seq()["activeAccountNumber"], json!(2));
+    let live: Value =
+        serde_json::from_str(&std::fs::read_to_string(h.home.join(".claude.json")).unwrap())
+            .unwrap();
+    assert_eq!(live["oauthAccount"]["emailAddress"], "b@example.com");
+}
+
+#[test]
+fn a_switch_made_while_the_browser_was_open_is_left_standing() {
+    let h = setup(Some(A), &[(1, A), (2, B)]);
+    h.sw.write_credentials(&creds("old1")).unwrap();
+    // The person switches to 2 before the sign-in returns.
+    let other = h.switcher();
+    other.hooks.set_profile(Arc::new(|_| None));
+    other.switch_to("2", false, false).unwrap();
+    h.stdout();
+    login(&h, Some(sign_in(A, "new")), Some("1")).unwrap();
+    assert_eq!(stored(&h, "1", "a@example.com"), creds("new"));
+    assert_eq!(h.seq()["activeAccountNumber"], json!(2));
+    let out = h.stdout();
+    assert!(out.contains("Updated credentials"), "{out}");
+    assert!(!out.contains("now uses the new login"));
+}
+
+#[test]
+fn a_live_login_under_another_account_id_is_not_rewritten() {
+    let h = setup(Some(("a@example.com", "org-a", "u-a-other")), &[(1, A)]);
+    h.sw.write_credentials(&creds("live-other")).unwrap();
+    login(&h, Some(sign_in(A, "new")), Some("1")).unwrap();
+    assert_eq!(stored(&h, "1", "a@example.com"), creds("new"));
+    assert_eq!(h.sw.read_credentials().unwrap(), creds("live-other"));
+}
+
+#[test]
+fn a_roster_write_that_fails_while_renewing_the_live_account() {
+    for (failing_write, slot_after) in [(1, "old1"), (2, "new")] {
+        let h = setup(Some(A), &[(1, A)]);
+        h.sw.write_credentials(&creds("live-old")).unwrap();
+        let seq_file = h.sw.sequence_file.clone();
+        let mut writes = 0;
+        h.inject(move |f| match f {
+            crate::switcher::Fault::WriteJson { path } if path == seq_file => {
+                writes += 1;
+                if writes == failing_write {
+                    Err(injected("disk full"))
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Ok(()),
+        });
+        let err = login(&h, Some(sign_in(A, "new")), Some("1")).unwrap_err();
+        h.heal();
+        assert!(err.to_string().contains("disk full"), "{err}");
+        assert_eq!(stored(&h, "1", "a@example.com"), creds(slot_after));
+        assert_eq!(h.sw.read_credentials().unwrap(), creds("live-old"));
+        if failing_write == 2 {
+            assert!(
+                matches!(&err, Error::Switch(m) if m.contains("stored login was updated")
+                    && m.contains("cswap switch 1 --force")),
+                "{err}"
+            );
+        } else {
+            assert!(matches!(err, Error::Io(_)), "{err}");
+        }
+    }
 }
 
 #[test]

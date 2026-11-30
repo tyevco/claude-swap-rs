@@ -26,6 +26,11 @@ use crate::{Env, Error, Platform, Result};
 /// no longer live.
 pub const STALE_MARKER: &str = ".cswap-stale-credentials";
 
+/// Where history migration parks the losing copy of a same-named transcript,
+/// under the backup root. Never a delete: a UUID collision after an un-share
+/// means two different halves of one session, not a duplicate.
+pub const QUARANTINE_DIRNAME: &str = "history-conflicts";
+
 /// Attempts of a strict (capture) Keychain read, mirroring the active store's.
 const STRICT_KEYCHAIN_ATTEMPTS: u32 = 2;
 const STRICT_KEYCHAIN_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(300);

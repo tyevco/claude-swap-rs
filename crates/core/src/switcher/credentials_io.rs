@@ -50,6 +50,7 @@ impl Switcher {
 
     /// Write the active credential.
     pub fn write_credentials(&self, credentials: &str) -> Result<()> {
+        self.fault(Fault::WriteCredentials)?;
         self.store.write_credentials(credentials)
     }
 
