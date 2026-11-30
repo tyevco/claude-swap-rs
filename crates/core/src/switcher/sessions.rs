@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::Switcher;
+use super::format::label_token_status;
+use super::usage::AccountInfoRow;
+use crate::credentials::looks_like_api_key;
 use crate::session::{
     clear_session_stale, delete_macos_keychain_entry, is_session_stale, profile_is_quiescent,
     read_session_credentials, read_session_identity, scan_live_sessions, session_dir_for,
@@ -47,6 +50,37 @@ impl Switcher {
             .into_iter()
             .map(|s| s.pid)
             .collect()
+    }
+
+    /// Source-labelled token-status lines for one account's display row.
+    ///
+    /// The active slot reports its live credential. An inactive slot reports
+    /// its session profile (when one exists and is still this account's)
+    /// before its stored backup, since after a session ran the profile holds
+    /// the newer generation. A managed API key has no token status. Read-only.
+    pub fn token_status_lines(&self, row: &AccountInfoRow) -> Vec<String> {
+        let now = self.env.clock.now();
+        if looks_like_api_key(Some(&row.credentials)) {
+            return Vec::new();
+        }
+        if row.is_active {
+            return label_token_status("active profile", &row.credentials, now)
+                .into_iter()
+                .collect();
+        }
+        let mut lines = Vec::new();
+        let session_dir = self.session_dir(&row.number.to_string(), &row.email);
+        if let Some(session_creds) =
+            read_session_credentials(&self.env, &session_dir).filter(|c| !c.is_empty())
+        {
+            if session_identity_drifted(&session_dir, &row.email, &row.org_uuid) {
+                lines.push("session profile: ignored (different account)".to_owned());
+            } else if let Some(line) = label_token_status("session profile", &session_creds, now) {
+                lines.push(line);
+            }
+        }
+        lines.extend(label_token_status("stored backup", &row.credentials, now));
+        lines
     }
 
     /// Public form of [`Switcher::live_session_pids`].

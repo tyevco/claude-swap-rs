@@ -16,6 +16,10 @@
 //! | `_oauth_creds(token, expires_in_s)` | [`Harness::oauth_creds`] |
 //! | `monkeypatch.setattr(ClaudeAccountSwitcher, "_write_json", …)` etc. | [`Harness::inject`] with a [`Fault`] matcher |
 //! | `block_real_keychain` + a `KeychainError` patch | [`FakeKeychain::lock`] |
+//! | `patch("claude_swap.oauth.try_refresh_oauth_credentials", …)` | [`Harness::on_refresh`] / [`Harness::refresh_returns`] (another switcher: `sw.hooks.set_refresh`) |
+//! | `patch("claude_swap.oauth.fetch_oauth_profile", …)` | [`Harness::on_profile`] |
+//! | `patch.object(s, "_read_active_credentials", …)` | [`Harness::active_reads`] |
+//! | a patched `FileLock` (held, failing) | [`Fault::ConsumeLock`] (an error reads as held), [`Fault::AccountLock`] |
 
 // Later slices' tests use the parts this slice's do not.
 #![allow(dead_code)]
@@ -29,7 +33,9 @@ use tempfile::TempDir;
 
 use super::console::{Captured, Console};
 use super::{Fault, Switcher};
+use crate::credentials::ActiveCredentials;
 use crate::keychain::{Keychain, MemoryKeychain};
+use crate::oauth::{Identity, RefreshOutcome};
 use crate::paths::backup_root;
 use crate::printer::Printer;
 use crate::{Env, Error, Platform, Result, oauth, pyjson};
@@ -56,6 +62,46 @@ impl FaultHook {
             Some(f) => f(at),
             None => Ok(()),
         }
+    }
+}
+
+pub(crate) type RefreshFn = Arc<dyn Fn(&str) -> RefreshOutcome + Send + Sync>;
+pub(crate) type ProfileFn = Arc<dyn Fn(&str) -> Option<Identity> + Send + Sync>;
+
+/// Stand-ins for the network and the live store (Python's suite patches
+/// `oauth.try_refresh_oauth_credentials`, `oauth.fetch_oauth_profile` and
+/// `_read_active_credentials`). The hook is cloned out before it runs, so it
+/// may call back into a switcher.
+#[derive(Default)]
+pub(crate) struct Hooks {
+    refresh: Mutex<Option<RefreshFn>>,
+    profile: Mutex<Option<ProfileFn>>,
+    active: Mutex<Option<ActiveCredentials>>,
+}
+
+impl Hooks {
+    pub(crate) fn refresh(&self) -> Option<RefreshFn> {
+        self.refresh.lock().unwrap().clone()
+    }
+
+    pub(crate) fn profile(&self) -> Option<ProfileFn> {
+        self.profile.lock().unwrap().clone()
+    }
+
+    pub(crate) fn active(&self) -> Option<ActiveCredentials> {
+        self.active.lock().unwrap().clone()
+    }
+
+    pub(crate) fn set_refresh(&self, f: RefreshFn) {
+        *self.refresh.lock().unwrap() = Some(f);
+    }
+
+    pub(crate) fn set_profile(&self, f: ProfileFn) {
+        *self.profile.lock().unwrap() = Some(f);
+    }
+
+    pub(crate) fn set_active(&self, active: Option<ActiveCredentials>) {
+        *self.active.lock().unwrap() = active;
     }
 }
 
@@ -224,6 +270,33 @@ impl Harness {
     /// Stop injecting.
     pub(crate) fn heal(&self) {
         self.sw.faults.clear();
+    }
+
+    /// Answer every refresh POST with `f` (it gets the POSTed credential).
+    pub(crate) fn on_refresh(&self, f: impl Fn(&str) -> RefreshOutcome + Send + Sync + 'static) {
+        self.sw.hooks.set_refresh(Arc::new(f));
+    }
+
+    /// Answer every refresh POST with `outcome`; returns the POSTed
+    /// credentials, in order.
+    pub(crate) fn refresh_returns(&self, outcome: RefreshOutcome) -> Arc<Mutex<Vec<String>>> {
+        let posted = Arc::new(Mutex::new(Vec::new()));
+        let seen = posted.clone();
+        self.on_refresh(move |creds| {
+            seen.lock().unwrap().push(creds.to_owned());
+            outcome.clone()
+        });
+        posted
+    }
+
+    /// Answer every profile lookup with `f` (it gets the access token).
+    pub(crate) fn on_profile(&self, f: impl Fn(&str) -> Option<Identity> + Send + Sync + 'static) {
+        self.sw.hooks.set_profile(Arc::new(f));
+    }
+
+    /// Make every live-store read return `active`.
+    pub(crate) fn active_reads(&self, active: ActiveCredentials) {
+        self.sw.hooks.set_active(Some(active));
     }
 
     /// `_setup_directories()` + `_write_json(sequence_file, data)`.

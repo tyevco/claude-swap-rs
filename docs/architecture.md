@@ -48,7 +48,7 @@ auto-switch) that this codebase reproduces.
 | `update_check` | `update_check.py` (`check_for_update`) | The passive newer-version hint: latest GitHub release of `claude-swap-rs`, cached in `cache/update_check.json`; Homebrew-aware upgrade hint |
 | `subscription` | `subscription.py` | Plan label and expiry from `/api/oauth/profile`; `PlanStore` (`subscription_plans.json`) paced on its own clock |
 | `session` | `session.py` (profile helpers only) | Session profile paths, the stale marker, profile credential and identity reads, liveness; `SessionManager` not yet ported |
-| `switcher` | `switcher.py` (`ClaudeAccountSwitcher`, in slices) | `Switcher`: the roster (`sequence.json`), aliases, per-slot backups, swap/move, per-account policy (`disabled`, `fallback`, `threshold`, `priority`), usage and plan glue; the module doc lists what is not yet ported |
+| `switcher` | `switcher.py` (`ClaudeAccountSwitcher`, in slices) | `Switcher`: the roster (`sequence.json`), aliases, per-slot backups, swap/move, per-account policy (`disabled`, `fallback`, `threshold`, `priority`), the refresh-token consume gate and stash adoption, capture guards, usage and plan glue; the module doc lists what is not yet ported |
 
 Not yet ported: `snapshot_source`, the rest of `switcher` and `session`, `autoswitch`, `transfer`,
 `migrations`.

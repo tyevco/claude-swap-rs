@@ -5,6 +5,8 @@ mod basics;
 mod credentials;
 mod fallback;
 mod format;
+mod grant;
+mod identity;
 mod moves;
 mod policy;
 mod swap;
