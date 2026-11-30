@@ -8,7 +8,7 @@ use cswap::parse::{
     AccountSetting, AutoArgs, Command, ConfigAction, FallbackAction, Invocation, MenubarAction,
     ParseExit, RunArgs, SwitchStrategy, parse, translate_subcommand,
 };
-use cswap::{execute, prog_name};
+use cswap::prog_name;
 
 fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(|s| s.to_string()).collect()
@@ -1285,38 +1285,4 @@ fn prog_name_strips_paths_and_launcher_extensions() {
     assert_eq!(p("python3"), "cswap");
     assert_eq!(p(""), "cswap");
     assert_eq!(prog_name(None), "cswap");
-}
-
-#[test]
-fn unported_commands_fail_like_a_handled_error() {
-    let out = execute(&argv(&["list"]), "cswap", false);
-    assert_eq!(out.code, 1);
-    assert!(out.stdout.is_empty());
-    assert_eq!(out.stderr, "Error: 'cswap list' is not ported yet\n");
-
-    // With --json the envelope goes to stdout and stderr stays empty.
-    let out = execute(&argv(&["status", "--json"]), "cswap", false);
-    assert_eq!(out.code, 1);
-    assert!(out.stderr.is_empty());
-    assert_eq!(
-        out.stdout,
-        "{\n  \"schemaVersion\": 1,\n  \"error\": {\n    \"type\": \"NotPortedError\",\n    \
-         \"message\": \"'cswap status' is not ported yet\"\n  }\n}\n"
-    );
-    let out = execute(&argv(&["config", "get", "k", "--json"]), "cswap", false);
-    assert!(out.stdout.starts_with("{\n  \"schemaVersion\": 1,"));
-
-    // `auto --json` writes JSON Lines: one compact line.
-    let out = execute(&argv(&["auto", "--once", "--json"]), "cswap", false);
-    assert_eq!(out.code, 1);
-    assert_eq!(
-        out.stdout,
-        "{\"schemaVersion\": 1, \"error\": {\"type\": \"NotPortedError\", \
-         \"message\": \"'cswap auto' is not ported yet\"}}\n"
-    );
-
-    // A usage error is still exit 2, never the envelope.
-    let out = execute(&argv(&["--purge", "--json"]), "cswap", false);
-    assert_eq!(out.code, 2);
-    assert!(out.stdout.is_empty());
 }

@@ -229,9 +229,13 @@ dependencies = [
 name = "cswap"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "cswap-core",
+ "libc",
+ "log",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
