@@ -24,9 +24,11 @@
 //! ([`Context::from_process`]); tests build one over a sandboxed `Env` and a
 //! captured console.
 
+pub mod auto;
 pub mod commands;
 pub mod logging;
 pub mod parse;
+mod signals;
 
 use std::ffi::OsStr;
 use std::io::{IsTerminal, Write};
@@ -107,12 +109,17 @@ pub struct Context {
     /// one logger and tests capture theirs.
     pub install_logger: bool,
     pub update_notice: UpdateNotice,
+    /// Turn Ctrl-C and SIGTERM into a clean stop of `cswap auto`. Only the
+    /// binaries do; a process has one set of signal handlers.
+    pub handle_signals: bool,
+    /// Builds the engine `cswap auto` runs ([`auto::real_engine`]).
+    pub auto_engine: auto::EngineFactory,
 }
 
 impl Context {
     /// A context over `env` and `console` with no terminals, not root, the
-    /// home directory as working directory, no logger installed, and the real
-    /// update check.
+    /// home directory as working directory, no logger or signal handlers
+    /// installed, and the real update check and auto-switch engine.
     pub fn new(env: Env, console: Console, prog: &str) -> Self {
         Context {
             cwd: env.home.clone(),
@@ -126,6 +133,8 @@ impl Context {
             exe: None,
             install_logger: false,
             update_notice: update_check::passive_notice,
+            handle_signals: false,
+            auto_engine: auto::real_engine,
         }
     }
 
@@ -145,6 +154,8 @@ impl Context {
             exe: std::env::current_exe().ok(),
             install_logger: true,
             update_notice: update_check::passive_notice,
+            handle_signals: true,
+            auto_engine: auto::real_engine,
             env,
         }
     }

@@ -155,15 +155,6 @@ fn unported_commands_fail_like_a_handled_error() {
     assert!(out.out.is_empty());
     assert_eq!(out.err, "Error: 'cswap upgrade' is not ported yet\n");
 
-    // `auto --json` writes JSON Lines: one compact envelope line on stdout.
-    let out = h.run(&["auto", "--once", "--json"]);
-    assert_eq!(out.code, 1);
-    assert!(out.err.is_empty());
-    assert_eq!(
-        out.out,
-        "{\"schemaVersion\": 1, \"error\": {\"type\": \"NotPortedError\", \
-         \"message\": \"'cswap auto' is not ported yet\"}}\n"
-    );
     for args in [&["run", "1"][..], &["tui"], &["watch"], &["menubar"]] {
         assert_eq!(h.run(args).code, 1, "{args:?}");
     }
@@ -1378,4 +1369,440 @@ fn weekly_threshold_round_trip_and_errors() {
     assert!(out.out.contains("(none)"));
     let out = h.run(&["config", "get", "--json", "autoswitch.weeklyThreshold"]);
     assert_eq!(parse_json(&out.out)["value"], Value::Null);
+}
+
+#[test]
+fn priority_set_by_email_lists_it_and_leaves_the_strategy_alone() {
+    let h = Home::new();
+    h.fleet(2);
+    assert_eq!(
+        h.run(&["priority", "account-2@example.test", "100"]).code,
+        0
+    );
+    assert_eq!(h.record("2")["priority"], 100);
+    let out = h.run(&["priority"]);
+    assert!(
+        out.out.contains("account-2@example.test  100"),
+        "{}",
+        out.out
+    );
+    let settings = cswap_core::settings::load_settings(&h.backup_root());
+    assert_eq!(settings.strategy, "best");
+    assert_eq!(h.run(&["priority", "2", "--unset"]).code, 0);
+    assert!(!h.record("2").contains_key("priority"));
+    // Setting the default on an account without a tier writes nothing.
+    let before = h.sequence_bytes();
+    assert_eq!(h.run(&["priority", "2", "0"]).code, 0);
+    assert_eq!(h.sequence_bytes(), before);
+}
+
+#[test]
+fn priority_invalid_values_write_nothing() {
+    let h = Home::new();
+    h.fleet(2);
+    let before = h.sequence_bytes();
+    for value in ["-1", "1001", "1.5", "bad", "NaN"] {
+        let out = h.run(&["priority", "2", value]);
+        assert_ne!(out.code, 0, "{value}");
+        assert_eq!(h.sequence_bytes(), before, "{value}");
+    }
+}
+
+#[test]
+fn priority_by_alias_and_unknown_identifier() {
+    let h = Home::new();
+    h.fleet(2);
+    assert_eq!(h.run(&["alias", "2", "work"]).code, 0);
+    assert_eq!(h.run(&["priority", "work", "20"]).code, 0);
+    assert_eq!(h.record("2")["priority"], 20);
+    let before = h.sequence_bytes();
+    assert_ne!(h.run(&["priority", "missing@example.test", "20"]).code, 0);
+    assert_eq!(h.sequence_bytes(), before);
+}
+
+// ---------------------------------------------------------------------------
+// auto
+
+mod auto {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use cswap::auto::{AutoRunner, EngineSpec, EventSink};
+    use cswap_core::autoswitch::{AutoSwitchEvent, EventKind, TickOutcome};
+    use cswap_core::settings::AutoSwitchSettings;
+    use cswap_core::usage_store::UsageStore;
+
+    use super::*;
+
+    /// What the fake engine was built with, and what its tick does.
+    #[derive(Default)]
+    struct Fake {
+        outcome: Option<TickOutcome>,
+        emit: Vec<EventKind>,
+        built: Vec<(AutoSwitchSettings, bool)>,
+    }
+
+    thread_local! {
+        static FAKE: RefCell<Fake> = RefCell::new(Fake::default());
+    }
+
+    /// `TestAutoCommand.FakeEngine`.
+    struct FakeEngine {
+        outcome: TickOutcome,
+        emit: Vec<EventKind>,
+        on_event: EventSink,
+    }
+
+    impl AutoRunner for FakeEngine {
+        fn tick(&self) -> TickOutcome {
+            for kind in &self.emit {
+                (self.on_event)(&AutoSwitchEvent {
+                    ts: "2026-01-01T00:00:00Z".into(),
+                    kind: kind.clone(),
+                });
+            }
+            self.outcome
+        }
+        fn run_loop(&self) -> i32 {
+            0
+        }
+        fn stop(&self) {}
+    }
+
+    fn fake_engine(spec: EngineSpec) -> Arc<dyn AutoRunner> {
+        FAKE.with(|f| {
+            let mut f = f.borrow_mut();
+            f.built.push((spec.settings.clone(), spec.dry_run));
+            Arc::new(FakeEngine {
+                outcome: f.outcome.unwrap_or(TickOutcome::NoAction),
+                emit: f.emit.clone(),
+                on_event: spec.on_event,
+            })
+        })
+    }
+
+    fn setup(outcome: Option<TickOutcome>, emit: Vec<EventKind>) {
+        FAKE.with(|f| {
+            *f.borrow_mut() = Fake {
+                outcome,
+                emit,
+                built: Vec::new(),
+            }
+        });
+    }
+
+    fn built() -> Vec<(AutoSwitchSettings, bool)> {
+        FAKE.with(|f| f.borrow().built.clone())
+    }
+
+    fn run_fake(h: &Home, args: &[&str]) -> Out {
+        let argv: Vec<&str> = std::iter::once("auto")
+            .chain(args.iter().copied())
+            .collect();
+        h.run_with(&argv, |c| c.auto_engine = fake_engine)
+    }
+
+    fn write_settings(h: &Home, autoswitch: Value) {
+        std::fs::create_dir_all(h.backup_root()).unwrap();
+        std::fs::write(
+            h.backup_root().join("settings.json"),
+            pyjson::dumps(&json!({"schemaVersion": 1, "autoswitch": autoswitch})),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn once_exit_code_is_the_tick_outcome() {
+        let h = Home::new();
+        for (outcome, code) in [
+            (TickOutcome::Switched, 0),
+            (TickOutcome::Error, 1),
+            (TickOutcome::NoAction, 2),
+            (TickOutcome::Blocked, 3),
+        ] {
+            setup(Some(outcome), vec![]);
+            assert_eq!(run_fake(&h, &["--once"]).code, code, "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn loop_mode_returns_the_loop_exit_and_announces_itself() {
+        let h = Home::new();
+        setup(None, vec![]);
+        let out = run_fake(&h, &[]);
+        assert_eq!(out.code, 0);
+        assert_eq!(built().len(), 1);
+        assert_eq!(
+            out.out,
+            "Auto-switch running: threshold 90%, every 60s — Ctrl-C to stop\n"
+        );
+
+        write_settings(&h, json!({"weeklyThreshold": 97.5}));
+        let out = run_fake(&h, &["--dry-run", "--threshold", "85.5"]);
+        assert_eq!(
+            out.out,
+            "Auto-switch running: threshold 85.5%, weekly 97.5%, every 60s (dry-run) — \
+             Ctrl-C to stop\n"
+        );
+        // JSON mode keeps stdout to events.
+        assert!(run_fake(&h, &["--json"]).out.is_empty());
+    }
+
+    #[test]
+    fn flags_override_settings_json() {
+        let h = Home::new();
+        write_settings(&h, json!({"threshold": 80.0, "cooldownSeconds": 42.0}));
+        setup(None, vec![]);
+        run_fake(&h, &["--once", "--threshold", "60"]);
+        let (settings, _) = built().pop().unwrap();
+        assert_eq!(settings.threshold, 60.0); // CLI wins
+        assert_eq!(settings.cooldown_seconds, 42.0); // settings.json kept
+    }
+
+    #[test]
+    fn weekly_threshold_flag_overrides_settings_json() {
+        let h = Home::new();
+        write_settings(&h, json!({"threshold": 90.0, "weeklyThreshold": 95.0}));
+        setup(None, vec![]);
+        run_fake(&h, &["--once", "--weekly-threshold", "97"]);
+        let (settings, _) = built().pop().unwrap();
+        assert_eq!(settings.weekly_threshold, Some(97.0));
+        assert_eq!(settings.threshold, 90.0);
+    }
+
+    /// Both lines come from the one settings object the engine holds:
+    /// `--threshold 85` must not drop a configured weekly line.
+    #[test]
+    fn threshold_flag_keeps_the_configured_weekly_line() {
+        let h = Home::new();
+        write_settings(&h, json!({"threshold": 90.0, "weeklyThreshold": 97.0}));
+        setup(None, vec![]);
+        run_fake(&h, &["--once", "--threshold", "85"]);
+        let (settings, _) = built().pop().unwrap();
+        assert_eq!(
+            (settings.threshold, settings.weekly_threshold),
+            (85.0, Some(97.0))
+        );
+    }
+
+    #[test]
+    fn the_other_flags_reach_the_engine() {
+        let h = Home::new();
+        setup(None, vec![]);
+        run_fake(
+            &h,
+            &[
+                "--once",
+                "--dry-run",
+                "--model",
+                "Fable",
+                "--strategy",
+                "priority-consume-first",
+                "--include-api-key-accounts",
+                "--cooldown",
+                "120",
+                "--interval",
+                "30",
+            ],
+        );
+        let (settings, dry_run) = built().pop().unwrap();
+        assert!(dry_run);
+        assert_eq!(settings.model.as_deref(), Some("Fable"));
+        assert_eq!(settings.strategy, "priority-consume-first");
+        assert!(settings.include_api_key_accounts);
+        assert_eq!(settings.cooldown_seconds, 120.0);
+        assert_eq!(settings.interval_seconds, 30.0);
+        run_fake(&h, &["--once"]);
+        assert!(!built().pop().unwrap().1);
+    }
+
+    #[test]
+    fn json_stdout_is_pure_jsonl() {
+        let h = Home::new();
+        let no_switch = |reason: &str| EventKind::NoSwitch {
+            reason: reason.into(),
+            detail: String::new(),
+        };
+        setup(
+            Some(TickOutcome::NoAction),
+            vec![no_switch("below-threshold"), no_switch("cooldown")],
+        );
+        let out = run_fake(&h, &["--once", "--json"]);
+        assert_eq!(out.code, 2);
+        assert!(out.err.is_empty(), "{}", out.err);
+        let lines: Vec<&str> = out.out.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert_eq!(lines.len(), 2);
+        for line in lines {
+            let payload = parse_json(line);
+            assert_eq!(payload["event"], "no-switch");
+            assert_eq!(payload["schemaVersion"], 1);
+            assert_eq!(line, pyjson::dumps(&payload)); // one compact object
+        }
+    }
+
+    #[test]
+    fn human_lines_are_stamped_per_event() {
+        let h = Home::new();
+        let account = |n: i64, email: &str| Some(json!({"number": n, "email": email}));
+        setup(
+            Some(TickOutcome::Switched),
+            vec![
+                EventKind::NoSwitch {
+                    reason: "staying-on-fallback".into(),
+                    detail: "no primary account is below its switch lines with room to spare"
+                        .into(),
+                },
+                EventKind::Switch {
+                    trigger: "fallback-return".into(),
+                    from: account(3, "c@example.com"),
+                    to: account(1, "a@example.com"),
+                    warnings: vec![],
+                    dry_run: false,
+                },
+                EventKind::ConfigWarning {
+                    message: "autoswitch.model: Fabel matches no account's usage windows".into(),
+                },
+            ],
+        );
+        let out = run_fake(&h, &["--once"]);
+        assert_eq!(out.code, 0);
+        let lines: Vec<&str> = out.out.lines().collect();
+        let bodies: Vec<&str> = lines
+            .iter()
+            .map(|l| {
+                let (stamp, body) = l.split_once("  ").unwrap();
+                assert_eq!(stamp.len(), 8, "{l}");
+                assert!(stamp.chars().all(|c| c.is_ascii_digit() || c == ':'), "{l}");
+                body
+            })
+            .collect();
+        assert_eq!(
+            bodies,
+            [
+                "no switch: staying-on-fallback (no primary account is below its switch \
+                 lines with room to spare)",
+                "Switched Account-3 -> Account-1 (a@example.com) (fallback-return)",
+                "warning: autoswitch.model: Fabel matches no account's usage windows",
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_flag_is_a_usage_error() {
+        let h = Home::new();
+        assert_eq!(run_fake(&h, &["--bogus"]).code, 2);
+    }
+
+    #[test]
+    fn auto_help() {
+        let h = Home::new();
+        let out = run_fake(&h, &["--help"]);
+        assert_eq!(out.code, 0);
+        assert!(out.out.contains("--once"));
+        assert!(out.out.contains("Exit codes"));
+        assert!(out.out.contains("--weekly-threshold"));
+        assert!(out.out.contains("switch at 90% used")); // the epilog's % renders literally
+        assert!(h.run(&["--help"]).out.contains("auto"));
+    }
+
+    /// A legacy backup root beside a populated XDG one is a collision the
+    /// switcher refuses to resolve: a handled error, compact in JSON mode.
+    #[test]
+    fn switcher_error_exits_1() {
+        let h = Home::new();
+        h.fleet(1);
+        let legacy = h.home().join(".claude-swap-backup");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("sequence.json"), "{}").unwrap();
+        setup(None, vec![]);
+
+        let out = run_fake(&h, &["--once"]);
+        assert_eq!(out.code, 1);
+        assert!(out.out.is_empty());
+        assert!(out.err.starts_with("Error: "), "{}", out.err);
+
+        let out = run_fake(&h, &["--once", "--json"]);
+        assert_eq!(out.code, 1);
+        assert!(out.err.is_empty());
+        let envelope = parse_json(&out.out);
+        assert_eq!(envelope["schemaVersion"], 1);
+        assert_eq!(out.out, format!("{}\n", pyjson::dumps(&envelope)));
+        assert!(built().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_root_outside_a_container() {
+        let h = Home::new();
+        setup(None, vec![]);
+        let argv = ["auto", "--once"];
+        let out = h.run_with(&argv, |c| {
+            c.auto_engine = fake_engine;
+            c.is_root = true;
+        });
+        assert_eq!(out.code, 1);
+        assert!(built().is_empty());
+    }
+
+    /// The real engine, end to end: every primary account is over its line,
+    /// so `auto --once --json` lands on the fallback account and prints the
+    /// `switch` event. Readings are adopted with a hold, so no collector
+    /// fetches; the sandbox refuses any request off loopback anyway.
+    #[test]
+    fn once_json_lands_on_the_fallback_when_every_primary_is_over_its_line() {
+        let h = Home::new();
+        h.fleet(3);
+        assert_eq!(h.run(&["fallback", "3"]).code, 0);
+        // Account 1 is the live login.
+        let claude = h.home().join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::fs::write(
+            claude.join(".credentials.json"),
+            pyjson::dumps(&json!({"claudeAiOauth": {
+                "accessToken": "sk-1", "refreshToken": "rt-1"}})),
+        )
+        .unwrap();
+        std::fs::write(
+            h.home().join(".claude.json"),
+            pyjson::dumps(&json!({"oauthAccount": {
+                "emailAddress": "account-1@example.test", "accountUuid": "uuid-1"}})),
+        )
+        .unwrap();
+
+        let usage = |pct: f64| json!({"five_hour": {"pct": pct}, "seven_day": {"pct": 0.0}});
+        let readings: BTreeMap<String, (Value, f64)> = [
+            ("1".to_string(), (usage(96.0), 0.0)),
+            ("2".to_string(), (usage(97.0), 0.0)),
+            ("3".to_string(), (usage(10.0), 0.0)),
+        ]
+        .into();
+        let identities = (1..=3)
+            .map(|n| {
+                (
+                    n.to_string(),
+                    (format!("account-{n}@example.test"), String::new()),
+                )
+            })
+            .collect();
+        UsageStore::new(&h.env, &h.backup_root().join("cache"))
+            .adopt(&readings, &identities, Some(3600.0))
+            .unwrap();
+
+        let out = h.run(&["auto", "--once", "--json"]);
+        let events: Vec<Value> = out.out.lines().map(parse_json).collect();
+        let switch = events
+            .iter()
+            .find(|e| e["event"] == "switch")
+            .unwrap_or_else(|| panic!("no switch event: {}\n{}", out.out, out.err));
+        assert_eq!(out.code, 0, "{}\n{}", out.out, out.err);
+        assert_eq!(switch["schemaVersion"], 1);
+        assert_eq!(switch["trigger"], "proactive");
+        assert_eq!(switch["from"]["number"], 1);
+        assert_eq!(switch["to"]["number"], 3);
+        assert_eq!(switch["to"]["email"], "account-3@example.test");
+        assert_eq!(switch["dryRun"], false);
+        assert!(switch["ts"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(h.data()["activeAccountNumber"], 3);
+    }
 }
