@@ -11,7 +11,9 @@ pub mod error;
 pub mod fsutil;
 pub mod keychain;
 pub mod locking;
+pub mod macos_keychain;
 pub mod paths;
+pub mod spawn;
 
 pub use env::{Env, NetworkPolicy, Platform};
 pub use error::{Error, Result};

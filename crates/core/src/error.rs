@@ -20,8 +20,14 @@ pub enum Error {
     #[error("{0}")]
     ClaudeCodeLockTimeout(String),
 
+    /// A Keychain operation failed for a reason other than "not found".
     #[error("keychain: {0}")]
     Keychain(String),
+
+    /// A Keychain operation did not finish in time (a locked keychain waiting
+    /// on an unlock prompt nobody will answer).
+    #[error("keychain: {0}")]
+    KeychainTimeout(String),
 
     #[error(transparent)]
     Io(#[from] std::io::Error),

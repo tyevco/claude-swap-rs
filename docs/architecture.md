@@ -26,10 +26,12 @@ auto-switch) that this codebase reproduces.
 | `clock` | | `Clock`, `SystemClock`, `FakeClock` |
 | `keychain` | | `Keychain` trait and `MemoryKeychain` |
 | `fsutil` | `fsutil.py` | Atomic publish, Windows-tolerant replace/read, symlinks and junctions |
+| `macos_keychain` | `macos_keychain.py` | `SecurityKeychain`: the `Keychain` trait over `/usr/bin/security` |
+| `spawn` | `spawn.py` | Helper processes with a timeout |
 | `paths` | `paths.py` | Claude Code's config and credential paths, the backup root, legacy migration |
 
-Not yet ported: `macos_keychain`, `credentials`,
-`process_detection`, `spawn`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
+Not yet ported: `credentials`,
+`process_detection`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
 `pace`, `snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `settings`,
 `autoswitch`, `signin`, `session`, `mappings`, `transfer`, `migrations`, `update_check`.
 
