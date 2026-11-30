@@ -6,6 +6,7 @@
 
 pub mod claude_locks;
 pub mod clock;
+pub mod credentials;
 pub mod env;
 pub mod error;
 pub mod fsutil;
@@ -13,6 +14,7 @@ pub mod keychain;
 pub mod locking;
 pub mod macos_keychain;
 pub mod paths;
+pub mod pyjson;
 pub mod spawn;
 
 pub use env::{Env, NetworkPolicy, Platform};
