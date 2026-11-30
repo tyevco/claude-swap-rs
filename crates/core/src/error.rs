@@ -12,6 +12,14 @@ pub enum Error {
     #[error("refusing to write outside the sandbox: {}", .0.display())]
     OutsideSandbox(PathBuf),
 
+    /// cswap's own lock is held by another process.
+    #[error("{0}")]
+    Lock(String),
+
+    /// One of Claude Code's locks stayed held past the wait budget.
+    #[error("{0}")]
+    ClaudeCodeLockTimeout(String),
+
     #[error("keychain: {0}")]
     Keychain(String),
 

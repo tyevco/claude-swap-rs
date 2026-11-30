@@ -4,11 +4,13 @@
 //! process state, so tests run against a sandboxed home, an in-memory Keychain
 //! and a fake clock without mutating globals. See `docs/architecture.md`.
 
+pub mod claude_locks;
 pub mod clock;
 pub mod env;
 pub mod error;
 pub mod fsutil;
 pub mod keychain;
+pub mod locking;
 pub mod paths;
 
 pub use env::{Env, NetworkPolicy, Platform};
