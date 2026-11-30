@@ -189,6 +189,10 @@ const MAX_REDIRECTS: u32 = 10;
 /// A loopback-only `Env` follows redirects itself, checking every hop, so a
 /// redirect can never carry a test's request off the machine.
 pub fn send(env: &Env, req: &Request) -> Result<Response, TransportError> {
+    #[cfg(feature = "test-api-origin")]
+    let redirected = test_api_origin::redirect(env, req)?;
+    #[cfg(feature = "test-api-origin")]
+    let req = redirected.as_ref().unwrap_or(req);
     if env.network != NetworkPolicy::LoopbackOnly {
         return send_once(env, req);
     }
@@ -366,6 +370,42 @@ fn bypasses_proxy(no_proxy: &str, host: &str) -> bool {
         .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
         .filter(|e| !e.is_empty())
         .any(|e| e == "*" || host == e || host.ends_with(&format!(".{e}")))
+}
+
+/// The `test-api-origin` feature, for the differential tests in
+/// `tests/differential/`: when `CSWAP_TEST_API_ORIGIN` names a loopback
+/// `http://host:port`, requests to Anthropic's origins go there instead. Off
+/// in every release build; with the feature on, a non-loopback value refuses
+/// the request rather than sending it anywhere real.
+#[cfg(feature = "test-api-origin")]
+mod test_api_origin {
+    use super::{Cause, Env, Request, Stage, TransportError, is_loopback};
+
+    const ORIGINS: &[&str] = &["https://api.anthropic.com", "https://platform.claude.com"];
+
+    pub(super) fn redirect(env: &Env, req: &Request) -> Result<Option<Request>, TransportError> {
+        let Some(origin) = env.var_nonempty("CSWAP_TEST_API_ORIGIN") else {
+            return Ok(None);
+        };
+        let origin = origin.to_string_lossy().trim_end_matches('/').to_owned();
+        let host = origin
+            .strip_prefix("http://")
+            .and_then(|rest| rest.rsplit_once(':'))
+            .map(|(host, _port)| host.to_owned());
+        if !host.is_some_and(|h| is_loopback(&h)) {
+            return Err(TransportError::new(
+                Stage::NotSent,
+                Cause::Network,
+                "NonLoopbackRefused",
+            ));
+        }
+        Ok(ORIGINS.iter().find_map(|o| {
+            req.url.strip_prefix(o).map(|path| Request {
+                url: format!("{origin}{path}"),
+                ..req.clone()
+            })
+        }))
+    }
 }
 
 /// Whether `host` is a loopback address, or a name resolving only to loopback.
@@ -712,6 +752,25 @@ mod tests {
         let [req] = server.requests().try_into().unwrap();
         assert_eq!(req.method, "POST");
         assert_eq!(req.body, b"{\"a\":1}");
+    }
+
+    #[cfg(feature = "test-api-origin")]
+    #[test]
+    fn the_test_api_origin_redirects_anthropic_requests_only_to_loopback() {
+        let (_t, env) = env();
+        let server = FakeServer::start(|_| Reply::raw(200, b"{}"));
+        let redirected = env
+            .clone()
+            .with_var("CSWAP_TEST_API_ORIGIN", server.origin.clone());
+        let usage = "https://api.anthropic.com/api/oauth/usage";
+        let resp = send(&redirected, &Request::get(usage, Duration::from_secs(5))).unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(server.paths(), ["/api/oauth/usage"]);
+
+        let elsewhere = env.with_var("CSWAP_TEST_API_ORIGIN", "http://example.com:80");
+        let err = send(&elsewhere, &Request::get(usage, Duration::from_secs(1))).unwrap_err();
+        assert_eq!(err.name, "NonLoopbackRefused");
+        assert_eq!(server.paths().len(), 1);
     }
 
     #[test]

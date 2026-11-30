@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Differential tests only (tests/differential/): see cswap-core's feature.
+test-api-origin = ["cswap-core/test-api-origin"]
+
 [dependencies]
 cswap-core.workspace = true
 clap.workspace = true

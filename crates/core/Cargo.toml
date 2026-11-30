@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Differential tests only (tests/differential/): honour CSWAP_TEST_API_ORIGIN.
+test-api-origin = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
