@@ -47,9 +47,9 @@ auto-switch) that this codebase reproduces.
 | `cache` | `cache.py` | Timestamped JSON cache files under `<backup_root>/cache` |
 | `update_check` | `update_check.py` (`check_for_update`) | The passive newer-version hint: latest GitHub release of `claude-swap-rs`, cached in `cache/update_check.json`; Homebrew-aware upgrade hint |
 | `subscription` | `subscription.py` | Plan label and expiry from `/api/oauth/profile`; `PlanStore` (`subscription_plans.json`) paced on its own clock |
-| `session` | `session.py` (profile helpers only) | Session profile paths, the stale marker, profile credential and identity reads, liveness; `SessionManager` not yet ported |
+| `session` | `session.py` | Session profiles (`cswap run`): profile paths, the stale marker, profile credential and identity reads, liveness; `SessionManager`: the launch (`launch`/`run`/`exec_default`, the same-account fast path, an injectable `Executor`), the bootstrap and `claude auth status` validation, sharing `~/.claude` items by link or copy with a manifest, the `mcpServers` mirror, merging a profile's own history under the migration lock |
 | `switcher` | `switcher.py` (`ClaudeAccountSwitcher`) + `models.SwitchTransaction.rollback` | `Switcher`: the roster (`sequence.json`), aliases, per-slot backups, swap/move, per-account policy (`disabled`, `fallback`, `threshold`, `priority`), the refresh-token consume gate and stash adoption, capture guards, add/login/remove, the usage collector (with the active account's locked refresh), `list` and `status`, `switch` (rotation, `best`, `next-available`, fallback accounts) and `switch_to`, the switch transaction (outgoing-credential ownership, locked backup and activation, rollback), `purge` |
 | `transfer` | `transfer.py` | `export` / `import` (envelope format 1: slim or `--full` credentials and config, `--account`, dead-token heal, `--force`), `import-usage` (another machine's `list --json` through `UsageStore::adopt`, `--hold`) |
 | `migrations` | `migrations.py` | Run-once migrations recorded in `.migrations.json` (run by `Switcher::new`): the pre-0.19 macOS Keychain move from service `claude-code` to `claude-swap` |
 
-Not yet ported: `snapshot_source`, the rest of `session`, `autoswitch`.
+Not yet ported: `snapshot_source`, `autoswitch`.

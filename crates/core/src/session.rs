@@ -1,21 +1,83 @@
-//! Session-mode profiles (`cswap run`): where a slot's profile lives, its
-//! stale marker, and what can be read from it. Partially ports `session.py`.
+//! Session mode: run Claude Code as a stored account in one terminal. Ports
+//! `session.py`.
 //!
-//! Only the module-level profile helpers the switcher needs are here
-//! (`stale_marker_for` … `profile_is_quiescent`). `SessionManager` (the
-//! bootstrap, history sharing, MCP mirroring and the launch itself) is not
-//! ported yet. `keychain_service_name` and `_keychain_services` live in
+//! `cswap run NUM|EMAIL` launches Claude Code with `CLAUDE_CONFIG_DIR`
+//! pointing at a persistent per-account profile under
+//! `<backup_dir>/sessions/<num>-<email-slug>/`, leaving the default
+//! `~/.claude/` login (and every other terminal, plus the VS Code extension)
+//! untouched. `CLAUDE_CONFIG_DIR` fully isolates Claude Code's config and
+//! credential lookup; on macOS Claude Code hashes the (NFC-normalised) value
+//! into its Keychain service name, so each profile gets its own Keychain item.
+//!
+//! Profiles are seeded with a plaintext `.credentials.json`, on macOS too: the
+//! plaintext file is Claude Code's only credential mechanism on Linux (a stable
+//! contract), and Claude Code migrates it into its hashed Keychain item on
+//! first write. cswap never writes that item: it would couple cswap to Claude
+//! Code's internal storage format and naming, where a mismatch is a hard
+//! "logged out" instead of a harmless stale item. cswap reads it, and deletes
+//! it when the profile is re-seeded or goes away (its service name hashes the
+//! profile path, so once the directory is gone nothing could name it again).
+//!
+//! Sharing: by default the user's `settings.json`, `keybindings.json`,
+//! `CLAUDE.md`, `skills/`, `commands/`, `agents/` and `rules/` follow them into
+//! the profile as links. Claude Code's settings writer detects a symlink and
+//! writes through to the target, so an in-session `/config` lands in
+//! `~/.claude`. On macOS and Linux every item is a symlink. On Windows a
+//! directory is a junction, which any user may create, and a file is a symlink
+//! when the process may create one (Developer Mode, or an elevated terminal),
+//! otherwise a copy re-synced on every launch. A manifest
+//! ([`SHARE_MANIFEST`]) records what cswap created, so removal never touches
+//! user data.
+//!
+//! History sharing (on by default; `--no-share-history` or
+//! `run.shareHistory false` turns it off) also links `projects/` (transcripts,
+//! what `claude --resume` lists) and `history.jsonl` (prompt history) from
+//! `~/.claude`, so all accounts see one conversation history. By link only,
+//! never by copy, which would fork history rather than share it: on Windows
+//! without a symlink privilege `projects/` is still shared (a junction) and
+//! `history.jsonl` stays the account's own, which the launch says once. History
+//! the profile already holds is merged into `~/.claude` first, so nothing
+//! disappears from `--resume`. A file that differs on both sides is never
+//! deleted: the copy not kept is parked under `<backup_dir>/history-conflicts/`.
+//!
+//! Junctions are not symlinks to the standard library, so every "is this a
+//! link cswap made" test is [`crate::fsutil::is_link`], and the merge walks a
+//! profile's history without looking through a link (`history_tree`).
+//!
+//! Layout: this file holds the module-level helpers (paths, the stale marker,
+//! profile credential and identity reads, liveness, the history-merge file
+//! helpers). [`SessionManager`] is split by concern: `manager` (the launch,
+//! bootstrap and validation), `share` (linking shared items), `mcp` (the
+//! `mcpServers` mirror) and `history` (merging a profile's own history).
+//! `keychain_service_name` and `_keychain_services` live in
 //! [`crate::credentials::services`].
 //!
-//! cswap never writes a profile's hashed Keychain item: that stays Claude
-//! Code's job. It reads it, and deletes it when the profile goes away (its
-//! service name hashes the profile path, so once the directory is gone nothing
-//! could name it again).
+//! ## Deliberate differences from the Python
+//!
+//! - The launch returns the child's exit code instead of exiting: on POSIX the
+//!   default [`Executor`] replaces the process (`exec`), so only a failure
+//!   returns; on Windows it runs Claude Code, waits, and returns its code (130
+//!   after a Ctrl+C). The CLI exits with what it gets. The executor is
+//!   injectable ([`SessionManager::with_executor`]).
+//! - Output goes to the switcher's [`crate::switcher::Console`]; the CLI hands
+//!   `cswap run` a console whose "stdout" is stderr, because stdout is
+//!   Claude Code's (`cli._run_launch`).
 
+mod history;
+mod manager;
+mod mcp;
+mod share;
+#[cfg(test)]
+mod tests;
+
+use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
+
+pub use manager::{Executor, Launch, RunOptions, SessionManager, exec_launch};
 
 use crate::credentials::services::{keychain_service_name, keychain_services};
 use crate::macos_keychain::keychain_account_name;
@@ -30,6 +92,99 @@ pub const STALE_MARKER: &str = ".cswap-stale-credentials";
 /// under the backup root. Never a delete: a UUID collision after an un-share
 /// means two different halves of one session, not a duplicate.
 pub const QUARANTINE_DIRNAME: &str = "history-conflicts";
+
+/// Items mirrored from `~/.claude` into profiles when sharing is on.
+///
+/// Deliberately excludes anything account- or instance-scoped: `plugins/`,
+/// `sessions/`, `ide/`, `.claude.json`, `.credentials.json`, `statsig/` and
+/// other telemetry. `projects/` and `history.jsonl` are shared too, but as
+/// [`HISTORY_ITEMS`], with their own switch and rules. `.claude.json` stays
+/// excluded as a file; its one user-scoped key, top-level `mcpServers`, is
+/// mirrored separately.
+pub const SHARED_ITEMS: [&str; 7] = [
+    "settings.json",
+    "keybindings.json",
+    "CLAUDE.md",
+    "skills",
+    "commands",
+    "agents",
+    "rules",
+];
+
+/// Conversation-history items, linked unless history sharing is off. Always by
+/// link, never by copy: a copy would fork history, not share it.
+pub const HISTORY_ITEMS: [&str; 2] = ["projects", "history.jsonl"];
+
+/// The shared names that are directories. Known by name rather than by looking
+/// at `~/.claude`, because a history item may be linked before it exists there,
+/// and the kind decides the link on Windows: a directory gets a junction, which
+/// needs no privilege; a file needs a symlink, which does.
+pub(crate) const DIR_ITEMS: [&str; 5] = ["skills", "commands", "agents", "rules", "projects"];
+
+/// Records which entries in a profile cswap created, so `--no-share` and
+/// re-syncs only ever remove cswap-managed links or copies, never user data.
+pub const SHARE_MANIFEST: &str = ".cswap-shared.json";
+
+/// The user-scope MCP key mirrored from the default profile's `.claude.json`.
+pub const MCP_KEY: &str = "mcpServers";
+
+/// Adoption marker: this profile's `mcpServers` is (or was) mirrored. Gates
+/// both the one-time migration stash and `--no-share`'s removal of the key, so
+/// session-local definitions from before mirroring are never silently lost.
+pub const MCP_MIRROR_MARKER: &str = ".cswap-mcp-mirror-v1";
+
+/// One-time migration stash: session-local MCP definitions displaced by the
+/// first mirror land here (write-once) instead of vanishing.
+pub const MCP_DISPLACED_STASH: &str = ".cswap-mcp-displaced.json";
+
+/// The one lock every history migration takes.
+///
+/// It lives IN the shared destination (`~/.claude`), the only place every
+/// launch that can merge into that tree agrees on: on Linux the backup root
+/// follows `XDG_DATA_HOME`, so two cswap stores can share one `~/.claude`, and
+/// a lock inside either store is invisible to the other. Never deleted, not
+/// even by purge: unlinking a locked file lets a newcomer create a fresh one
+/// and hold "the" lock next to a process still holding the old inode. The name
+/// is shared with Python cswap, so both serialise on the same file.
+pub const MIGRATION_LOCK: &str = ".cswap-history-migration.lock";
+
+/// While a profile's own history is merged into `~/.claude`, the link that
+/// will replace it already stands beside it under this suffix, made before
+/// anything moves and renamed into place after. One left behind by an
+/// interrupted launch is a link and holds nothing; the next launch removes it.
+pub(crate) const STAGED_LINK_SUFFIX: &str = ".cswap-link-staging";
+
+/// How long a launch waits for the migration lock only to clear such a
+/// leftover. A busy lock means a migration is under way and the "leftover" may
+/// be its live staging link, so the wait is short and giving up is fine.
+pub(crate) const STAGED_CLEANUP_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Variables that make Claude Code bypass account OAuth entirely (verified
+/// against Claude Code 2.1.175).
+///
+/// Dropped from the auth-status probe (they would fake "logged in" for the
+/// wrong reason) and scrubbed from the session launch with a warning: `cswap
+/// run N` is an explicit request for account N, so an exported API key must not
+/// silently hijack the session. The same-account fast path (plain claude,
+/// untouched environment) does not scrub.
+pub const AUTH_OVERRIDE_ENV_VARS: [&str; 5] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+];
+
+/// `claude auth status` is a local check (no API call) but spawns the full CLI.
+pub(crate) const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The bootstrap holds the account lock across auth-status probes, so it
+/// needs more headroom than the 10 s acquire of the switch paths.
+pub(crate) const BOOTSTRAP_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A migration moves every transcript in a profile, so it waits longer than
+/// the bootstrap for a peer to finish rather than bail and leave a half state.
+pub(crate) const MIGRATION_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Attempts of a strict (capture) Keychain read, mirroring the active store's.
 const STRICT_KEYCHAIN_ATTEMPTS: u32 = 2;
@@ -256,6 +411,64 @@ pub fn session_identity_drifted(session_dir: &Path, email: &str, org_uuid: &str)
     !profile_org.is_empty() && !org_uuid.is_empty() && profile_org != org_uuid
 }
 
+/// Whether a profile's credential material is anything but definitely absent.
+///
+/// An existence test for the validation-timeout fallback, not a read: `false`
+/// only when every store is positively empty: no readable plaintext seed and
+/// (on macOS) a Keychain miss. An unreadable Keychain (locked, denied,
+/// `security` timing out under the same load that timed out the probe) is
+/// indeterminate and leans present: the profile may hold the freshest
+/// generation of the account's token family, and re-bootstrapping over it
+/// would start by deleting that item. [`read_session_credentials`] is unsuited
+/// by design: its error-to-plaintext fallback erases exactly this distinction.
+pub(crate) fn may_have_credential_material(env: &Env, session_dir: &Path) -> bool {
+    if std::fs::read_to_string(session_dir.join(".credentials.json")).is_ok_and(|s| !s.is_empty()) {
+        return true;
+    }
+    if env.platform != Platform::MacOs {
+        return false;
+    }
+    let account = keychain_account_name(env);
+    for service in keychain_services(&session_dir.to_string_lossy(), None) {
+        match env.keychain.get(&service, &account) {
+            Err(_) => return true, // unreadable is not absent: preserve the profile
+            Ok(Some(_)) => return true,
+            Ok(None) => {}
+        }
+    }
+    false
+}
+
+/// What local artifacts say about a profile without running the probe.
+///
+/// Asked by the reuse check and by the post-bootstrap check, which must not
+/// fail a launch over a probe that merely did not answer. Not consulted for
+/// "unreachable": there the question is whether `claude` runs at all, and no
+/// file on disk answers it.
+pub(crate) fn artifacts_say_usable(env: &Env, session_dir: &Path, email: &str, org: &str) -> bool {
+    may_have_credential_material(env, session_dir)
+        && !session_identity_drifted(session_dir, email, org)
+}
+
+/// The environment for the auth-status probe: the caller's variables without
+/// the auth overrides, with `CLAUDE_CONFIG_DIR` at the profile.
+pub fn probe_env(
+    env: &Env,
+    session_dir: &Path,
+) -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+    let mut vars: std::collections::BTreeMap<_, _> = env
+        .vars()
+        .iter()
+        .filter(|(k, _)| !AUTH_OVERRIDE_ENV_VARS.iter().any(|v| k.as_os_str() == *v))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    vars.insert(
+        "CLAUDE_CONFIG_DIR".into(),
+        session_dir.as_os_str().to_owned(),
+    );
+    vars
+}
+
 /// Live Claude Code instances for a profile, and how many records could not
 /// be read. Every caller gates a destructive step, so the unreadable count
 /// travels with the list.
@@ -272,101 +485,256 @@ pub fn profile_is_quiescent(env: &Env, session_dir: &Path) -> bool {
     sessions.is_empty() && unreadable == 0
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// ---------------------------------------------------------------------------
+// File helpers for the history merge and the share sync.
 
-    #[test]
-    fn slug_replaces_unsafe_characters() {
-        assert_eq!(slugify_email("user+x@ex.com"), "user_x_ex.com");
-        assert_eq!(slugify_email("a/b\\c:d"), "a_b_c_d");
-        assert_eq!(slugify_email("ü@x.io"), "__x.io");
+/// The sandbox write guard as an `io::Error`, for the sync's I/O code paths
+/// (Python's `OSError` handling).
+pub(crate) fn guard(env: &Env, path: &Path) -> io::Result<()> {
+    env.check_write(path)
+        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))
+}
+
+/// `pathlib.Path.mkdir(parents=True)` with 0700 on every level it creates.
+///
+/// History directories must match Claude Code's own 0700 at every level, and a
+/// plain recursive create applies a mode only where the platform default says.
+pub(crate) fn mkdir_private(env: &Env, path: &Path) -> io::Result<()> {
+    let mut missing = Vec::new();
+    let mut current = path;
+    while !current.exists() {
+        missing.push(current.to_path_buf());
+        match current.parent() {
+            Some(p) if !p.as_os_str().is_empty() => current = p,
+            _ => break,
+        }
     }
-
-    #[test]
-    fn session_dir_is_slot_prefixed() {
-        let p = session_dir_for(Path::new("/b"), "2", "user@x.com");
-        assert_eq!(p, Path::new("/b/sessions/2-user_x.com"));
+    for dir in missing.iter().rev() {
+        guard(env, dir)?;
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dir.is_dir() => {}
+            Err(e) => return Err(e),
+        }
     }
+    Ok(())
+}
 
-    #[test]
-    fn stale_marker_is_a_sibling_and_round_trips() {
-        let tmp = tempfile::tempdir().unwrap();
-        let env = Env::sandbox(tmp.path(), Platform::Linux);
-        let dir = tmp.path().join("sessions").join("1-a");
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(
-            stale_marker_for(&dir),
-            tmp.path()
-                .join("sessions")
-                .join(format!(".1-a{STALE_MARKER}"))
-        );
-        assert!(!is_session_stale(&dir));
-        assert!(mark_session_stale(&env, &dir));
-        assert!(is_session_stale(&dir));
-        assert!(clear_session_stale(&env, &dir));
-        assert!(!is_session_stale(&dir));
-        // The legacy child location is honoured and cleared too.
-        std::fs::write(dir.join(STALE_MARKER), "").unwrap();
-        assert!(is_session_stale(&dir));
-        assert!(clear_session_stale(&env, &dir));
-        assert!(!is_session_stale(&dir));
+/// Create an empty file with mode 0600 when it does not exist
+/// (`Path.touch(mode=0o600)`).
+pub(crate) fn touch_private(env: &Env, path: &Path) -> io::Result<()> {
+    guard(env, path)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
+    opts.open(path).map(drop)
+}
 
-    #[test]
-    fn identity_reads_and_drift() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        assert_eq!(read_session_identity(dir), None);
-        assert!(!session_identity_drifted(dir, "a@x", ""));
-        std::fs::write(
-            dir.join(".claude.json"),
-            r#"{"oauthAccount": {"emailAddress": "a@x", "organizationUuid": "o1"}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            read_session_identity(dir),
-            Some(("a@x".into(), "o1".into()))
-        );
-        assert!(!session_identity_drifted(dir, "a@x", "o1"));
-        assert!(!session_identity_drifted(dir, "a@x", ""));
-        assert!(session_identity_drifted(dir, "a@x", "o2"));
-        assert!(session_identity_drifted(dir, "b@x", "o1"));
-        std::fs::write(dir.join(".claude.json"), "not json{{{").unwrap();
-        assert_eq!(read_session_identity(dir), None);
+/// Every path under `root`, deepest first, without looking through a link.
+///
+/// A recursive directory walk follows a Windows junction as a plain
+/// directory, and the merge moves what it is shown: through a junction someone
+/// placed inside a profile's `projects/` it would carry off whatever that
+/// junction leads to. So a link met on the way (junction or symlink, to a
+/// directory or a file) ends the walk with an error naming it, before anything
+/// has moved. The merge is of this profile's own files; a link holds none.
+pub(crate) fn history_tree(root: &Path) -> io::Result<Vec<PathBuf>> {
+    fn visit(dir: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+        let mut children = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            children.push(entry?.path());
+        }
+        for path in children {
+            if crate::fsutil::is_link(&path) {
+                return Err(io::Error::other(format!(
+                    "{} is a link, which a history merge never follows; move it out of the \
+                     profile to share the rest",
+                    path.display()
+                )));
+            }
+            let is_dir = std::fs::symlink_metadata(&path)?.is_dir();
+            found.push(path.clone());
+            if is_dir {
+                visit(&path, found)?;
+            }
+        }
+        Ok(())
     }
+    let mut found = Vec::new();
+    visit(root, &mut found)?;
+    found.sort();
+    found.reverse();
+    Ok(found)
+}
 
-    #[test]
-    fn config_dir_read_prefers_the_keychain_on_macos() {
-        let tmp = tempfile::tempdir().unwrap();
-        let env = Env::sandbox(tmp.path(), Platform::MacOs);
-        let dir = tmp.path().join("p");
-        std::fs::create_dir_all(&dir).unwrap();
-        let raw = dir.to_string_lossy().into_owned();
-        assert_eq!(
-            read_config_dir_credentials(&env, &raw, true, None).unwrap(),
-            None
+/// Python's `str.splitlines()`: every line boundary it knows, without the
+/// terminators. History lines are compared and re-joined exactly as Python
+/// cswap does, so both versions merge one `history.jsonl` identically.
+pub(crate) fn split_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        let is_break = matches!(
+            ch,
+            '\n' | '\r'
+                | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
         );
-        std::fs::write(dir.join(".credentials.json"), "seed").unwrap();
-        assert_eq!(
-            read_session_credentials(&env, &dir).as_deref(),
-            Some("seed")
-        );
-        env.keychain
-            .set(
-                &keychain_service_name(&raw),
-                &keychain_account_name(&env),
-                "rotated",
-            )
-            .unwrap();
-        assert_eq!(
-            read_session_credentials(&env, &dir).as_deref(),
-            Some("rotated")
-        );
-        assert!(delete_macos_keychain_entry(&env, &dir));
-        assert_eq!(
-            read_session_credentials(&env, &dir).as_deref(),
-            Some("seed")
-        );
+        if !is_break {
+            continue;
+        }
+        lines.push(&text[start..i]);
+        let mut end = i + ch.len_utf8();
+        if ch == '\r'
+            && let Some(&(j, '\n')) = chars.peek()
+        {
+            chars.next();
+            end = j + 1;
+        }
+        start = end;
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// The last ISO-8601 `timestamp` in a JSONL transcript, scanning backwards.
+///
+/// Claude Code closes nearly every transcript with untimestamped state lines
+/// (`last-prompt`, `mode`, `ai-title`, `file-history-snapshot`), so reading
+/// only the final line finds a timestamp in about 1% of real files. Values are
+/// ISO-8601 Zulu with milliseconds, so lexical order is chronological.
+pub(crate) fn last_timestamp(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    for line in split_lines(&text).into_iter().rev() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Ok(Value::Object(entry)) = serde_json::from_str::<Value>(line)
+            && let Some(Value::String(stamp)) = entry.get("timestamp")
+            && !stamp.is_empty()
+        {
+            return Some(stamp.clone());
+        }
+    }
+    None
+}
+
+/// Lines in a file; 0 when it cannot be read (so it never wins a tiebreak).
+pub(crate) fn line_count(path: &Path) -> usize {
+    let Ok(bytes) = std::fs::read(path) else {
+        return 0;
+    };
+    let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
+    newlines + usize::from(bytes.last().is_some_and(|&b| b != b'\n'))
+}
+
+/// Whether the profile's `candidate` should replace the shared `target`.
+///
+/// A same-named pair is not the same session: a transcript that straddled an
+/// un-share exists in both trees under one UUID with different content. Order,
+/// applied in full so the outcome is deterministic: later last timestamp, then
+/// having a timestamp at all, then more lines, then the incumbent. The loser
+/// is parked either way, never dropped.
+pub(crate) fn profile_copy_wins(target: &Path, candidate: &Path) -> bool {
+    let target_stamp = last_timestamp(target);
+    let candidate_stamp = last_timestamp(candidate);
+    if target_stamp != candidate_stamp {
+        return match (target_stamp, candidate_stamp) {
+            (None, _) => true,
+            (_, None) => false,
+            (Some(t), Some(c)) => c > t,
+        };
+    }
+    line_count(candidate) > line_count(target)
+}
+
+/// Whether the shared `target` already holds every byte of `candidate`.
+///
+/// True for a byte-identical pair, and for a target that merely continues the
+/// candidate (an older snapshot of an append-only transcript is a prefix of
+/// the newer one). Either way the profile's copy is a true duplicate, the one
+/// collision that is safe to drop rather than park. Unreadable means unknown,
+/// which is never "safe to drop".
+pub(crate) fn adds_nothing(target: &Path, candidate: &Path) -> bool {
+    let (Ok(c), Ok(t)) = (std::fs::metadata(candidate), std::fs::metadata(target)) else {
+        return false;
+    };
+    if c.len() > t.len() {
+        return false;
+    }
+    let (Ok(profile), Ok(shared)) = (std::fs::read(candidate), std::fs::read(target)) else {
+        return false;
+    };
+    shared.starts_with(&profile)
+}
+
+/// `shutil.move`: a rename, or a copy and delete across filesystems.
+pub(crate) fn move_path(env: &Env, src: &Path, dst: &Path) -> io::Result<()> {
+    guard(env, src)?;
+    guard(env, dst)?;
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            if std::fs::symlink_metadata(src)?.is_dir() {
+                copy_tree(env, src, dst)?;
+                std::fs::remove_dir_all(src)
+            } else {
+                std::fs::copy(src, dst)?;
+                std::fs::remove_file(src)
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// `shutil.copytree` (following links) or `shutil.copy2` for a file.
+pub(crate) fn copy_tree(env: &Env, src: &Path, dst: &Path) -> io::Result<()> {
+    guard(env, dst)?;
+    if std::fs::metadata(src)?.is_dir() {
+        std::fs::create_dir(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_tree(env, &entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(src, dst)?;
+        if let Ok(modified) = std::fs::metadata(src).and_then(|m| m.modified()) {
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(dst)
+                .and_then(|f| f.set_modified(modified));
+        }
+        Ok(())
+    }
+}
+
+/// A JSON object read from `path`; `None` for a missing, unreadable, non-UTF-8
+/// or non-object file.
+pub(crate) fn load_json_object(path: &Path) -> Option<Map<String, Value>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    match serde_json::from_str(&text).ok()? {
+        Value::Object(m) => Some(m),
+        _ => None,
     }
 }
