@@ -346,17 +346,6 @@ fn str_field(account: &Map<String, Value>, key: &str) -> String {
         .to_owned()
 }
 
-/// The `claudeAiOauth` object of a credential (`oauth.extract_oauth_data`).
-fn extract_oauth_data(credentials: &str) -> Option<Map<String, Value>> {
-    match serde_json::from_str::<Value>(credentials).ok()? {
-        Value::Object(mut data) => match data.remove("claudeAiOauth")? {
-            Value::Object(o) => Some(o),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// The identity and credential Claude Code left in the scratch directory.
 fn read_sign_in(env: &Env, scratch: &Path) -> Result<SignIn> {
     let config = std::fs::read_to_string(scratch.join(".claude.json"))
@@ -386,7 +375,7 @@ fn read_sign_in(env: &Env, scratch: &Path) -> Result<SignIn> {
     let tokens = credentials
         .as_deref()
         .filter(|c| !c.is_empty())
-        .and_then(extract_oauth_data);
+        .and_then(crate::oauth::extract_oauth_data);
     let usable = tokens
         .as_ref()
         .is_some_and(|t| truthy(t.get("accessToken")) && truthy(t.get("refreshToken")));
