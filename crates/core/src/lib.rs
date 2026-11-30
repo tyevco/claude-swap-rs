@@ -25,8 +25,10 @@ pub mod pyjson;
 pub mod settings;
 pub mod signin;
 pub mod spawn;
+pub mod subscription;
 #[cfg(test)]
 pub(crate) mod testlog;
+pub mod usage_store;
 
 pub use env::{Env, NetworkPolicy, Platform};
 pub use error::{Error, Result};
