@@ -31,11 +31,13 @@ auto-switch) that this codebase reproduces.
 | `paths` | `paths.py` | Claude Code's config and credential paths, the backup root, legacy migration |
 | `credentials` | `credentials.py` (+ `session.keychain_service_name`, `_keychain_services`) | `CredentialStore`: active credential read/write routing, managed API keys, per-account backups and `.prev`, the unclaimed stash, Keychain capability and backoff |
 | `pyjson` | `json.dumps` | JSON text byte-for-byte as Python writes it (compact and `indent=2`, `ensure_ascii`) |
+| `process_detection` | `process_detection.py` | Running Claude Code sessions and IDE instances; pid liveness and pid-reuse checks |
+| `pace` | `pace.py` | Weekly usage pace: ahead-of-pace marker, exhaustion projection |
+| `settings` | `settings.py` | `settings.json` / `settings.local.json`: specs, forgiving loads, strict `config set` |
 
-Not yet ported:
-`process_detection`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
-`pace`, `snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `settings`,
-`autoswitch`, `signin`, `session`, `mappings`, `transfer`, `migrations`, `update_check`.
+Not yet ported: `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
+`snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `autoswitch`, `signin`,
+`session`, `mappings`, `transfer`, `migrations`, `update_check`.
 
 ## Rules that hold everywhere
 

@@ -208,6 +208,7 @@ dependencies = [
  "base64",
  "chrono",
  "junction",
+ "libc",
  "log",
  "serde",
  "serde_json",
@@ -215,6 +216,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "unicode-normalization",
+ "windows-sys",
 ]
 
 [[package]]

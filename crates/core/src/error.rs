@@ -46,6 +46,9 @@ pub enum Error {
     /// A credential could not be written.
     #[error("{0}")]
     CredentialWrite(String),
+    /// A settings value or file that `cswap config` refuses to use.
+    #[error("{0}")]
+    Config(String),
 
     #[error(transparent)]
     Io(#[from] std::io::Error),
