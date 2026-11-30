@@ -49,6 +49,7 @@ auto-switch) that this codebase reproduces.
 | `subscription` | `subscription.py` | Plan label and expiry from `/api/oauth/profile`; `PlanStore` (`subscription_plans.json`) paced on its own clock |
 | `session` | `session.py` (profile helpers only) | Session profile paths, the stale marker, profile credential and identity reads, liveness; `SessionManager` not yet ported |
 | `switcher` | `switcher.py` (`ClaudeAccountSwitcher`) + `models.SwitchTransaction.rollback` | `Switcher`: the roster (`sequence.json`), aliases, per-slot backups, swap/move, per-account policy (`disabled`, `fallback`, `threshold`, `priority`), the refresh-token consume gate and stash adoption, capture guards, add/login/remove, the usage collector (with the active account's locked refresh), `list` and `status`, `switch` (rotation, `best`, `next-available`, fallback accounts) and `switch_to`, the switch transaction (outgoing-credential ownership, locked backup and activation, rollback), `purge` |
+| `snapshot_source` | `snapshot_source.py` | `SnapshotSource`: the dashboards' read path, one reconciled `AccountsSnapshot` per take (store-paced; a late older reading never replaces a newer one), plan refresh for store-only shells; `account_identity` |
+| `autoswitch` | `autoswitch.py` (`AutoSwitchEngine`) | The auto-switch engine: per-tick adaptive collection, triggers, cooldown and hysteresis, the strategies' rankings, the no-return bar, fallback accounts, the two-phase commit, freshening through the consume gate, quarantine and the health counters (`autoswitch_state.json` under its own lock), the event stream and `--once` outcomes, the loop. Rules: [auto-switch.md](auto-switch.md) |
 
-Not yet ported: `snapshot_source`, the rest of `session`, `autoswitch`, `transfer`,
-`migrations`.
+Not yet ported: the rest of `session`, `transfer`, `migrations`.

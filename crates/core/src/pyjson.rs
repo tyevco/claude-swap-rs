@@ -88,6 +88,14 @@ pub fn float_repr(f: f64) -> String {
 /// `f"{x:g}"`: six significant digits, fixed notation for decimal exponents
 /// -4..6 and scientific otherwise, trailing zeros removed.
 pub fn format_g(x: f64) -> String {
+    format_g_precision(x, 6)
+}
+
+/// `f"{x:.{precision}g}"`: `precision` significant digits (at least 1), fixed
+/// notation for decimal exponents -4..precision and scientific otherwise,
+/// trailing zeros removed.
+pub fn format_g_precision(x: f64, precision: usize) -> String {
+    let p = precision.max(1);
     if x.is_nan() {
         return "nan".into();
     }
@@ -104,11 +112,11 @@ pub fn format_g(x: f64) -> String {
             s.to_owned()
         }
     };
-    let sci = format!("{x:.5e}");
+    let sci = format!("{x:.*e}", p - 1);
     let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
     let exp: i32 = exp.parse().expect("integer exponent");
-    if (-4..6).contains(&exp) {
-        strip(&format!("{x:.*}", (5 - exp) as usize))
+    if exp >= -4 && exp < p as i32 {
+        strip(&format!("{x:.*}", (p as i32 - 1 - exp) as usize))
     } else {
         let esign = if exp < 0 { '-' } else { '+' };
         format!("{}e{esign}{:02}", strip(mantissa), exp.abs())

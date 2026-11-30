@@ -4,6 +4,7 @@
 //! process state, so tests run against a sandboxed home, an in-memory Keychain
 //! and a fake clock without mutating globals. See `docs/architecture.md`.
 
+pub mod autoswitch;
 pub mod cache;
 pub mod claude_locks;
 pub mod clock;
@@ -29,6 +30,7 @@ pub mod pyjson;
 pub mod session;
 pub mod settings;
 pub mod signin;
+pub mod snapshot_source;
 pub mod spawn;
 pub mod subscription;
 pub mod switcher;
