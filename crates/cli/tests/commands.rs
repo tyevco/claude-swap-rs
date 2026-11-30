@@ -164,12 +164,7 @@ fn unported_commands_fail_like_a_handled_error() {
         "{\"schemaVersion\": 1, \"error\": {\"type\": \"NotPortedError\", \
          \"message\": \"'cswap auto' is not ported yet\"}}\n"
     );
-    for args in [
-        &["run", "1"][..],
-        &["tui"],
-        &["watch"],
-        &["menubar"],
-    ] {
+    for args in [&["run", "1"][..], &["tui"], &["watch"], &["menubar"]] {
         assert_eq!(h.run(args).code, 1, "{args:?}");
     }
 }

@@ -92,6 +92,19 @@ impl Console {
         }
     }
 
+    /// This console with its stdout pointed at its stderr. `cswap run` hands
+    /// stdout to claude, whose caller may read it as data, so every notice on
+    /// the way to the launch goes to stderr.
+    pub fn stdout_to_stderr(&self) -> Self {
+        Console {
+            printer: self.printer,
+            out: self.err.clone(),
+            err: self.err.clone(),
+            input: self.input.clone(),
+            scripted: self.scripted.clone(),
+        }
+    }
+
     /// Output into buffers: `(console, stdout, stderr)`.
     ///
     /// Prompts read the lines queued on [`Console::scripted_input`]; with none

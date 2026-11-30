@@ -118,7 +118,6 @@ impl Run<'_> {
     pub fn dispatch(&self) -> CmdResult {
         match self.command {
             Command::Auto(_)
-            | Command::Run(_)
             | Command::Tui
             | Command::Watch
             | Command::Menubar { .. }
@@ -126,6 +125,7 @@ impl Run<'_> {
             Command::Config { json, action } => self.config(*json, action),
             Command::Map { account, path } => self.map(account.as_deref(), path.as_deref()),
             Command::Unmap { path } => self.unmap(path.as_deref()),
+            Command::Run(args) => self.run_session(args),
             Command::Unclaimed { purge } => self.unclaimed(purge.as_deref()),
             Command::Export {
                 path,
@@ -459,6 +459,32 @@ impl Run<'_> {
     /// bytes are unreadable until a keychain is unlocked or a mode is fixed,
     /// and one whose metadata was lost, which no pass can adopt. `--json`
     /// lists only bare ids, so this is where the slot and reason show.
+    /// `cswap run`: launch Claude Code as a stored account in this terminal
+    /// only. On POSIX a successful launch replaces this process; otherwise the
+    /// result is claude's exit code.
+    fn run_session(&self, args: &crate::parse::RunArgs) -> CmdResult {
+        let console = self.console.stdout_to_stderr();
+        let switcher = Switcher::new(self.ctx.env.clone(), console, self.person_at_terminal())?;
+        if self.ctx.install_logger {
+            crate::logging::install(&self.ctx.env, &switcher.backup_dir, self.debug);
+        }
+        if let Some(code) = self.refuse_root(&switcher) {
+            return Ok(code);
+        }
+        let manager = cswap_core::session::SessionManager::new(&switcher);
+        let code = manager.launch(
+            args.account.as_deref(),
+            &self.ctx.cwd,
+            &args.claude_args,
+            cswap_core::session::RunOptions {
+                share: !args.no_share,
+                share_history: args.share_history,
+                require_session: args.require_session,
+            },
+        )?;
+        Ok(u8::try_from(code.clamp(0, 255)).unwrap_or(1))
+    }
+
     /// `export`, `import`, `import-usage`: the transfer module prints its own
     /// messages and reports refusals as errors.
     fn transfer(&self, op: impl FnOnce(&Switcher) -> cswap_core::Result<()>) -> CmdResult {
