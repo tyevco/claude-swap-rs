@@ -7,10 +7,9 @@
 //! to run as root outside a container. Output text is the Python's line for
 //! line; the switcher prints its own.
 //!
-//! Not ported yet, and failing as a handled error: `auto`, `run`, `export`,
-//! `import`, `import-usage`, `tui`, `watch`, `menubar`, `upgrade`. `purge` on
-//! macOS does not yet remove the menu bar's LaunchAgent (`launch_agent` is not
-//! ported).
+//! Not ported yet, and failing as a handled error: `tui`, `watch`, `menubar`,
+//! `upgrade`. `purge` on macOS does not yet remove the menu bar's LaunchAgent
+//! (`launch_agent` is not ported).
 
 use std::path::PathBuf;
 
@@ -42,7 +41,7 @@ pub struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn p(&self) -> &cswap_core::printer::Printer {
+    pub(crate) fn p(&self) -> &cswap_core::printer::Printer {
         &self.console.printer
     }
 
@@ -74,7 +73,7 @@ impl Run<'_> {
     /// `ClaudeAccountSwitcher(debug=..., interactive=...)`: migrate a legacy
     /// backup root and run the storage migrations (in `Switcher::new`), then
     /// set up logging.
-    fn switcher(&self, interactive: bool) -> Result<Switcher, CommandError> {
+    pub(crate) fn switcher(&self, interactive: bool) -> Result<Switcher, CommandError> {
         let switcher = Switcher::new(self.ctx.env.clone(), self.console.clone(), interactive)?;
         if self.ctx.install_logger {
             crate::logging::install(&self.ctx.env, &switcher.backup_dir, self.debug);
@@ -84,7 +83,7 @@ impl Run<'_> {
 
     /// `_guard_root`: refuse to run as root outside a container (POSIX only).
     /// `Some(exit code)` when refused.
-    fn refuse_root(&self, switcher: &Switcher) -> Option<u8> {
+    pub(crate) fn refuse_root(&self, switcher: &Switcher) -> Option<u8> {
         if self.ctx.env.platform != Platform::Windows
             && self.ctx.is_root
             && !switcher.is_running_in_container()
@@ -117,11 +116,10 @@ impl Run<'_> {
     /// Run the command; its exit code, or a handled error.
     pub fn dispatch(&self) -> CmdResult {
         match self.command {
-            Command::Auto(_)
-            | Command::Tui
-            | Command::Watch
-            | Command::Menubar { .. }
-            | Command::Upgrade => self.not_ported(),
+            Command::Auto(args) => self.auto(args),
+            Command::Tui | Command::Watch | Command::Menubar { .. } | Command::Upgrade => {
+                self.not_ported()
+            }
             Command::Config { json, action } => self.config(*json, action),
             Command::Map { account, path } => self.map(account.as_deref(), path.as_deref()),
             Command::Unmap { path } => self.unmap(path.as_deref()),
