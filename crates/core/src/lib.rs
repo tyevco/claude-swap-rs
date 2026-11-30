@@ -4,6 +4,7 @@
 //! process state, so tests run against a sandboxed home, an in-memory Keychain
 //! and a fake clock without mutating globals. See `docs/architecture.md`.
 
+pub mod cache;
 pub mod claude_locks;
 pub mod clock;
 pub mod credentials;
@@ -31,6 +32,7 @@ pub mod spawn;
 pub mod subscription;
 #[cfg(test)]
 pub(crate) mod testlog;
+pub mod update_check;
 pub mod usage_store;
 
 pub use env::{Env, NetworkPolicy, Platform};
