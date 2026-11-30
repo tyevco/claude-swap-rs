@@ -1,0 +1,14 @@
+usage: cswap priority [-h] [--unset] [--debug] [NUM|EMAIL|ALIAS] [TIER]
+
+Set or list account priority tiers for the optional priority-consume-first
+strategy. Higher numbers are used first; accounts in the same tier are ordered
+by soonest weekly reset.
+
+positional arguments:
+  NUM|EMAIL|ALIAS
+  TIER             Integer from 0 to 1000 (default 0)
+
+options:
+  -h, --help       show this help message and exit
+  --unset          Return to priority 0
+  --debug

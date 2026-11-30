@@ -1,0 +1,9 @@
+usage: claude-swap unclaimed [-h] [--purge ID] [--debug]
+
+List stashed credential entries, or purge one by id. Purging deletes the bytes
+— recovery is `cswap login`.
+
+options:
+  -h, --help  show this help message and exit
+  --purge ID  Delete this entry's bytes and manifest row
+  --debug     Enable debug logging

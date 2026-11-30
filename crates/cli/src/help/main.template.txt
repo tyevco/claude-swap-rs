@@ -1,0 +1,120 @@
+usage: QQQQQ <command> [args] [options]
+
+Multi-Account Switcher for Claude Code
+
+Commands:
+  QQQQQ help                       show this help
+  QQQQQ list                       list managed accounts
+  QQQQQ status                     show current account
+  QQQQQ switch                     rotate to the next account
+  QQQQQ switch <num|email>         switch to a specific account
+  QQQQQ add                        add the account Claude Code is signed in as
+  QQQQQ login                      sign in to another account and add it; the active one stays
+  QQQQQ login <num|email>          sign in again as a stored account
+  QQQQQ add-token [TOKEN|-]        register a setup-token or API key
+  QQQQQ remove <num|email>         remove an account
+  QQQQQ disable <num|email>        hold an account out of auto-rotation
+  QQQQQ enable <num|email>         return a disabled account to rotation
+  QQQQQ threshold <num|email> <pct>  set one account's switch-away point
+  QQQQQ threshold <num|email> --unset  clear it (use the global default)
+  QQQQQ threshold                  list the global default and overrides
+  QQQQQ priority <num|email> <tier>  set priority (higher first; default 0)
+  QQQQQ priority                   list account priorities
+  QQQQQ fallback [num|email]       mark a fallback account (bare: list; --unset clears)
+  QQQQQ run <num|email> [-- ...]   run as an account, this terminal only
+  QQQQQ run                        run the current dir's mapped account
+  QQQQQ map <num|email> [path]     map a directory to an account
+  QQQQQ map                        list directory mappings
+  QQQQQ unmap [path]               remove a directory mapping
+  QQQQQ alias <num|email> <name>   set a short alias for an account
+  QQQQQ alias <num|email> --unset  remove an account's alias
+  QQQQQ alias                      list all aliases
+  QQQQQ swap <a> <b>               exchange two accounts' slot numbers
+  QQQQQ move <a> <slot>            assign an account to a slot (swaps if taken)
+  QQQQQ auto                       auto-switch when nearing rate limits
+  QQQQQ config [set KEY VALUE]     show or change settings (settings.json)
+  QQQQQ unclaimed [--purge ID]     list or drop stashed credential entries
+  QQQQQ export <path>              export accounts
+  QQQQQ import <path>              import accounts
+  QQQQQ import-usage <path>        adopt usage another machine read (list --json)
+  QQQQQ tui                        interactive dashboard (also: bare QQQQQ)
+  QQQQQ watch                      dashboard, opened on the live watch page
+  QQQQQ menubar                    macOS menu bar app, kept running by launchd
+  QQQQQ menubar --service-status   is it running? does it start at login?
+  QQQQQ upgrade                    self-upgrade to latest
+  QQQQQ purge                      remove all claude-swap data
+
+Aliases: ls=list  rm=remove  update=upgrade
+
+options:
+  -h, --help            show this help message and exit
+  --version             show program's version number and exit
+  --debug               Enable debug logging
+  --token-status        Show source-labelled OAuth token diagnostics (use with
+                        'list')
+  --json                Emit machine-readable JSON to stdout (use with 'list',
+                        'status', or 'switch'). See README 'JSON output for
+                        scripting'.
+  --strategy {best,next-available}
+                        With bare 'switch': pick the target by remaining 5h/7d
+                        quota. 'best' jumps to the account with the most
+                        headroom; 'next-available' rotates to the next
+                        account, skipping any at their limit
+  --model NAMES         With 'switch --strategy': also count these models'
+                        per-model weekly limits when comparing accounts
+                        (comma-separated display names, or 'all'). Defaults to
+                        the autoswitch.model setting
+  --slot NUM            Specify slot number when adding account (use with
+                        'add' or 'add-token')
+  --email EMAIL         Email address for the account. Optional with 'add-
+                        token'; defaults to setup-token-{slot}@token.local (or
+                        api-key-{slot}@token.local for API keys) since these
+                        tokens carry no real email metadata. With 'login', the
+                        address to pre-fill on the sign-in page.
+  --sso                 Ask Claude Code for an SSO sign-in (use with 'login')
+  --browser             Let Claude Code open the sign-in in your default
+                        browser, which signs in the account that browser
+                        already holds, instead of printing a link to open
+                        yourself (use with 'login')
+  --account NUM|EMAIL   Limit export to one account (use with 'export')
+  --alias NAME          Set a short display alias for the account (use with
+                        'add' or 'login')
+  --force               Overwrite existing accounts during import; with
+                        'switch <num|email>', activate the stored credentials
+                        without backing up the current login first
+  --full                Include full ~/.claude.json in export (default:
+                        oauthAccount only)
+  --hold SECONDS        With 'import-usage': keep this machine from fetching
+                        the imported accounts for this many seconds (0 lifts
+                        an earlier hold)
+  --install-service     With 'menubar': register the menu bar to start at
+                        login and (re)start it now; plain 'cswap menubar' does
+                        this on first use (macOS)
+  --uninstall-service   With 'menubar': stop the menu bar and remove its
+                        LaunchAgent (macOS)
+  --service-status      With 'menubar': report whether the menu bar service is
+                        installed, running and set to start at login
+  --foreground          With 'menubar': run the menu bar attached to this
+                        terminal instead of as the background service
+  --auto-switch         With 'menubar' or 'menubar --install-service': turn
+                        the menu bar's auto-switch on (it defaults to off)
+  --no-auto-switch      With 'menubar' or 'menubar --install-service': turn
+                        the menu bar's auto-switch off
+
+Flags combine with subcommands:
+  QQQQQ switch --strategy best           # pick the account with most quota left
+  QQQQQ switch --strategy next-available # rotate, skipping rate-limited accounts
+  QQQQQ switch user@example.com
+  QQQQQ list --token-status
+  QQQQQ list --json
+  QQQQQ import-usage usage.json --hold 600  # adopt another machine's list --json
+  QQQQQ add --slot 3                      # add to a specific slot
+  QQQQQ login --email me@example.com      # pre-fill the address on the sign-in page
+  QQQQQ login 2 --browser                 # the default browser already holds account 2
+  QQQQQ add-token sk-ant-oat01-... --email me@example.com
+  QQQQQ run 2 -- --resume                 # forward args after '--' to claude
+  QQQQQ auto --once                       # single auto-switch tick (cron-friendly)
+  QQQQQ config set autoswitch.threshold 80
+
+The original flag spellings (QQQQQ --switch, QQQQQ --list, ...) keep working.
+        

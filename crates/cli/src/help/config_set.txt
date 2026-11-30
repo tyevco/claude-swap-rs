@@ -1,0 +1,8 @@
+usage: cswap config set [-h] KEY VALUE
+
+positional arguments:
+  KEY
+  VALUE
+
+options:
+  -h, --help  show this help message and exit
