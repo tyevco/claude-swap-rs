@@ -10,17 +10,23 @@ pub mod credentials;
 pub mod env;
 pub mod error;
 pub mod fsutil;
+pub mod http;
 pub mod keychain;
+pub mod lines;
 pub mod locking;
 pub mod macos_keychain;
 pub mod mappings;
+pub mod oauth;
 pub mod pace;
 pub mod paths;
+pub mod poll_policy;
 pub mod process_detection;
 pub mod pyjson;
 pub mod settings;
 pub mod signin;
 pub mod spawn;
+#[cfg(test)]
+pub(crate) mod testlog;
 
 pub use env::{Env, NetworkPolicy, Platform};
 pub use error::{Error, Result};

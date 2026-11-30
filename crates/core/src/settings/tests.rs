@@ -3,8 +3,6 @@
 use super::*;
 use crate::Platform;
 use serde_json::json;
-use std::cell::RefCell;
-use std::sync::Once;
 
 struct Fx {
     _tmp: tempfile::TempDir,
@@ -60,38 +58,15 @@ fn config_err(r: Result<SettingValue>) -> String {
 
 // --- log capture ---
 
-struct Capture;
-static CAPTURE: Capture = Capture;
-static INIT: Once = Once::new();
-thread_local! {
-    static LINES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-}
-
-impl log::Log for Capture {
-    fn enabled(&self, m: &log::Metadata) -> bool {
-        m.level() <= log::Level::Warn
-    }
-    fn log(&self, r: &log::Record) {
-        if r.level() <= log::Level::Warn {
-            LINES.with(|l| {
-                if let Some(v) = l.borrow_mut().as_mut() {
-                    v.push(r.args().to_string());
-                }
-            });
-        }
-    }
-    fn flush(&self) {}
-}
-
 /// Warnings logged on this thread while `f` runs.
 fn warnings(f: impl FnOnce()) -> Vec<String> {
-    INIT.call_once(|| {
-        let _ = log::set_logger(&CAPTURE);
-        log::set_max_level(log::LevelFilter::Warn);
-    });
-    LINES.with(|l| *l.borrow_mut() = Some(Vec::new()));
+    crate::testlog::capture();
     f();
-    LINES.with(|l| l.borrow_mut().take().unwrap_or_default())
+    crate::testlog::records()
+        .into_iter()
+        .filter(|r| r.level <= log::Level::Warn)
+        .map(|r| r.message)
+        .collect()
 }
 
 fn settings_warnings(f: impl FnOnce()) -> Vec<String> {
