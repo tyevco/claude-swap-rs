@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use super::roster::{accounts_of, str_field};
-use super::{SettingsStamp, Switcher, not_yet_ported};
+use super::{SettingsStamp, Switcher};
 use crate::models::{AccountSnapshot, AccountsSnapshot};
 use crate::oauth::FetchOptions;
 use crate::settings::{
@@ -41,32 +41,6 @@ pub struct PollInputs {
 }
 
 impl Switcher {
-    /// Every managed account's metadata, active-slot detection and
-    /// credential, in one pass. **Not yet ported** (a later slice).
-    pub fn build_accounts_info(&self) -> Result<Vec<AccountInfoRow>> {
-        Err(not_yet_ported("_build_accounts_info"))
-    }
-
-    /// The usage collector: store-backed entries for `accounts_info`,
-    /// fetching the stale ones `fetch` allows. **Not yet ported** (a later
-    /// slice).
-    pub fn collect_usage_entries(
-        &self,
-        _accounts_info: &[AccountInfoRow],
-        _fetch: Option<&BTreeSet<String>>,
-        _scheduled: bool,
-    ) -> Result<BTreeMap<String, UsageEntry>> {
-        Err(not_yet_ported("_collect_usage_entries"))
-    }
-
-    /// Account number to decision-grade usage: a usage object (last-good,
-    /// trusted while at most `usage_store::STALE_OK_S` old), a sentinel
-    /// string, or `None` (unknown). **Not yet ported** (`_usage_by_account`
-    /// is a later slice).
-    pub fn usage_by_account(&self) -> Result<BTreeMap<String, Option<Value>>> {
-        Err(not_yet_ported("_usage_by_account"))
-    }
-
     /// Store-backed usage entries (ages, errors, poll state) per account.
     ///
     /// `fetch` restricts which accounts *may* be fetched this pass (the auto
