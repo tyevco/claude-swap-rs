@@ -30,12 +30,14 @@ auto-switch) that this codebase reproduces.
 | `spawn` | `spawn.py` | Helper processes with a timeout |
 | `paths` | `paths.py` | Claude Code's config and credential paths, the backup root, legacy migration |
 | `credentials` | `credentials.py` (+ `session.keychain_service_name`, `_keychain_services`) | `CredentialStore`: active credential read/write routing, managed API keys, per-account backups and `.prev`, the unclaimed stash, Keychain capability and backoff |
+| `signin` | `signin.py` (+ `session.read_config_dir_credentials` strict read, `delete_macos_keychain_entry`, `oauth.extract_oauth_data`) | `claude auth login` in a scratch profile under the backup root; reads back the account and credential, then removes the directory and its Keychain item |
+| `mappings` | `mappings.py` (+ `models.get_timestamp`) | `MappingStore`: `mappings.json`, directory → (email, organizationUuid), nearest-ancestor resolve |
 | `pyjson` | `json.dumps` | JSON text byte-for-byte as Python writes it (compact and `indent=2`, `ensure_ascii`) |
 
 Not yet ported:
 `process_detection`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
 `pace`, `snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `settings`,
-`autoswitch`, `signin`, `session`, `mappings`, `transfer`, `migrations`, `update_check`.
+`autoswitch`, `session`, `transfer`, `migrations`, `update_check`.
 
 ## Rules that hold everywhere
 

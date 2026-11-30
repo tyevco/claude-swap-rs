@@ -47,6 +47,10 @@ pub enum Error {
     #[error("{0}")]
     CredentialWrite(String),
 
+    /// A sign-in run through Claude Code did not produce a usable login.
+    #[error("{0}")]
+    SignIn(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

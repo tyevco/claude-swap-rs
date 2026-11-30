@@ -13,8 +13,10 @@ pub mod fsutil;
 pub mod keychain;
 pub mod locking;
 pub mod macos_keychain;
+pub mod mappings;
 pub mod paths;
 pub mod pyjson;
+pub mod signin;
 pub mod spawn;
 
 pub use env::{Env, NetworkPolicy, Platform};
