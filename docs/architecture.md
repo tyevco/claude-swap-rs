@@ -44,7 +44,8 @@ auto-switch) that this codebase reproduces.
 | `settings` | `settings.py` | `settings.json` / `settings.local.json`: specs, forgiving loads, strict `config set` |
 | `poll_policy` | `poll_policy.py` | Usage-endpoint cadence: intervals, 429 backoff, scoped-probe pauses |
 | `usage_store` | `usage_store.py` | `UsageStore`: `cache/usage.json` per-account readings and fetch state; leases (`reserve`/`record`), backoff, dead-token strikes, imported-reading holds |
+| `cache` | `cache.py` | Timestamped JSON cache files under `<backup_root>/cache` |
+| `update_check` | `update_check.py` (`check_for_update`) | The passive newer-version hint: latest GitHub release of `claude-swap-rs`, cached in `cache/update_check.json`; Homebrew-aware upgrade hint |
 | `subscription` | `subscription.py` | Plan label and expiry from `/api/oauth/profile`; `PlanStore` (`subscription_plans.json`) paced on its own clock |
 
-Not yet ported: `snapshot_source`, `switcher`, `autoswitch`, `session`, `transfer`, `migrations`,
-`update_check`.
+Not yet ported: `snapshot_source`, `switcher`, `autoswitch`, `session`, `transfer`, `migrations`.
