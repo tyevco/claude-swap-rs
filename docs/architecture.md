@@ -13,7 +13,7 @@ auto-switch) that this codebase reproduces.
 | Crate | Holds |
 |---|---|
 | `crates/core` (`cswap-core`) | Everything with account logic. Synchronous; no async runtime. |
-| `crates/cli` (`cswap`) | Ports `cli.py` and `logging_config.py`: argument parsing (`parse`), command behaviour and `main()`'s process setup (`commands`, `lib`; `tui`, `watch`, `menubar` and `upgrade` not yet ported), `cswap auto`'s event rendering and Ctrl-C/SIGTERM stop (`auto`, `signals`), the rotating log file (`logging`). Binaries `cswap` and `claude-swap`. |
+| `crates/cli` (`cswap`) | Ports `cli.py` and `logging_config.py`: argument parsing (`parse`), command behaviour and `main()`'s process setup (`commands`, `lib`; `tui`, `watch` and `menubar` not yet ported), `cswap upgrade` from GitHub releases or Homebrew (`upgrade`, ports `run_self_upgrade`), `cswap auto`'s event rendering and Ctrl-C/SIGTERM stop (`auto`, `signals`), the rotating log file (`logging`). Binaries `cswap` and `claude-swap`. |
 | `apps/tray` (`cswap-tray`) | Replaces `menubar.py`, `launch_agent.py`, `app_bundle.py` and `tui/`: the Tauri tray app and dashboard (Svelte frontend in `apps/tray/src`). Thin commands over `cswap-core`; hosts its auto-switch engine in-process. Module map in `src-tauri/src/lib.rs`; behaviour in [tray.md](tray.md). |
 
 ## Modules of `cswap-core`

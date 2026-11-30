@@ -26,8 +26,8 @@
 //! deleted), `--upgrade` or `--json`, and never when `updates.check` is false,
 //! so no request is sent at all.
 //!
-//! Deferred: `cswap upgrade` itself (downloading a release and replacing the
-//! running executable) is not ported yet.
+//! `cswap upgrade` itself lives in the CLI (`crates/cli/src/upgrade.rs`) and
+//! reuses [`homebrew_formula`] and [`is_newer`].
 
 use std::cmp::Ordering;
 use std::path::{Component, Path, PathBuf};
@@ -136,7 +136,7 @@ fn parse_version(v: &str) -> Option<Version> {
 
 /// Whether `latest` is an upgrade worth telling the user about; `None` when
 /// either version does not parse.
-fn is_newer(latest: &str, current: &str) -> Option<bool> {
+pub fn is_newer(latest: &str, current: &str) -> Option<bool> {
     let latest = parse_version(latest)?;
     let current = parse_version(current)?;
     // Nobody on a final release asked to be moved onto a pre-release, so we

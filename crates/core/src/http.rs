@@ -34,7 +34,8 @@ use ureq::{Agent, Proxy, Timeout};
 
 use crate::{Env, NetworkPolicy};
 
-/// Responses are read whole; nothing cswap asks for comes near this.
+/// Responses are read whole; nothing cswap asks for comes near this, except a
+/// release download, which raises it with [`Request::max_body`].
 const MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
     pub timeout: Duration,
+    /// The most body bytes read; a longer body is cut off at this length.
+    pub max_body: u64,
 }
 
 impl Request {
@@ -69,6 +72,7 @@ impl Request {
             headers: Vec::new(),
             body: None,
             timeout,
+            max_body: MAX_BODY_BYTES,
         }
     }
 
@@ -79,11 +83,18 @@ impl Request {
             headers: Vec::new(),
             body: Some(body),
             timeout,
+            max_body: MAX_BODY_BYTES,
         }
     }
 
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
         self.headers.push((name.to_owned(), value.into()));
+        self
+    }
+
+    /// Read up to `bytes` of the body instead of the default limit.
+    pub fn max_body(mut self, bytes: u64) -> Self {
+        self.max_body = bytes;
         self
     }
 }
@@ -219,7 +230,7 @@ pub fn send(env: &Env, req: &Request) -> Result<Response, TransportError> {
     let body = match resp
         .body_mut()
         .as_reader()
-        .take(MAX_BODY_BYTES)
+        .take(req.max_body)
         .read_to_end(&mut buf)
     {
         Ok(_) => Ok(buf),
