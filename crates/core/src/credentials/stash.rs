@@ -13,16 +13,15 @@
 //! inherit the Keychain's failure modes.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::backup::b64_decode;
 use super::{CredentialStore, ensure_private_dir};
-use crate::fsutil::{self, WriteOptions};
 use crate::locking::{self, FileLock};
-use crate::{Env, Error, Result, pyjson};
+use crate::{Error, Result};
 
 /// The manifest read's verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,30 +33,6 @@ pub enum ManifestVerdict {
     /// The bytes were read and are not a manifest. Permanent; the repair is
     /// the set-aside a manifest write performs, so mutators proceed.
     Corrupt,
-}
-
-/// Write JSON (indent 2) through a symlink, with the directory cswap owns
-/// made 0700 and the file 0600. Ports `settings.atomic_write_json`.
-fn atomic_write_json(env: &Env, path: &Path, data: &Value) -> Result<()> {
-    let target = fsutil::publish_target(path)?;
-    if let Some(parent) = target.parent() {
-        env.check_write(parent)?;
-        std::fs::create_dir_all(parent)?;
-    }
-    #[cfg(unix)]
-    if let Some(parent) = path.parent() {
-        // The link's own parent, not the target's: never narrow a directory
-        // that belongs to something else.
-        use std::os::unix::fs::PermissionsExt;
-        env.check_write(parent)?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-    }
-    fsutil::atomic_write_text(
-        env,
-        &target,
-        &pyjson::dumps_indent2(data),
-        WriteOptions::default(),
-    )
 }
 
 /// Six random hex digits (`secrets.token_hex(3)`): keeps entry ids unique even
@@ -179,11 +154,10 @@ impl CredentialStore {
                 }
             }
         }
-        atomic_write_json(
-            &self.env,
-            &path,
-            &json!({"schemaVersion": 1, "entries": Value::Object(entries)}),
-        )
+        let mut doc = Map::new();
+        doc.insert("schemaVersion".into(), json!(1));
+        doc.insert("entries".into(), Value::Object(entries));
+        crate::settings::atomic_write_json(&self.env, &path, &doc)
     }
 
     /// Apply `mutate` to the manifest as one atomic step, under its own lock
