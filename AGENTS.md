@@ -9,6 +9,8 @@ Read [docs/architecture.md](docs/architecture.md) first.
 
 - `cargo test --all` runs everything. `cargo test -p cswap-core paths::` runs one module.
 - `cargo fmt --all` and `cargo clippy --all-targets -- -D warnings` must pass; CI runs both.
+- `tests/differential/run.sh` runs the Python and Rust `cswap` side by side in a Linux
+  container (podman or docker) and diffs their `--json` output and files.
 
 ## Code
 

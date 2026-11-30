@@ -32,14 +32,16 @@ impl Switcher {
 
     /// Whether cswap runs inside a container: `CONTAINER`/`container` set, or
     /// (off Windows) `/.dockerenv`, or a container runtime named in
-    /// `/proc/1/cgroup` or `/proc/self/mountinfo`.
+    /// `/proc/1/cgroup` or `/proc/self/mountinfo`. A sandboxed [`Env`](crate::Env)
+    /// answers from its variables alone: the files describe the machine the
+    /// tests run on, which may itself be a container.
     pub fn is_running_in_container(&self) -> bool {
         if self.env.var_nonempty("CONTAINER").is_some()
             || self.env.var_nonempty("container").is_some()
         {
             return true;
         }
-        if self.env.platform == Platform::Windows {
+        if self.env.platform == Platform::Windows || self.env.is_sandboxed() {
             return false;
         }
         if Path::new("/.dockerenv").exists() {
