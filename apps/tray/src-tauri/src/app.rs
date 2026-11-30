@@ -1,0 +1,844 @@
+//! The Tauri wiring: the tray icon and its menu, the dashboard window, the
+//! worker threads and the commands the dashboard invokes. Everything that
+//! decides something lives in the other modules; this one moves data between
+//! them and the UI.
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use tauri::image::Image;
+use tauri::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
+};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::format;
+use crate::launch::{self, View};
+use crate::menu_model::{self, Action, MenuInput, Node};
+use crate::state::{Core, LogEntry};
+use crate::view::{EngineView, SnapshotView};
+
+const TRAY_ID: &str = "cswap";
+const WINDOW: &str = "main";
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where the dashboard should go: a view, and optionally a dialog to open
+/// (`add-token`, `remove` with the account number).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Intent {
+    pub view: &'static str,
+    pub dialog: Option<&'static str>,
+    pub number: Option<String>,
+}
+
+/// Wakes the refresh thread early; `full` marks an explicit user refresh.
+#[derive(Default)]
+struct Refresher {
+    request: Mutex<Option<bool>>,
+    cv: Condvar,
+}
+
+impl Refresher {
+    fn request(&self, full: bool) {
+        let mut r = lock(&self.request);
+        *r = Some(r.unwrap_or(false) || full);
+        self.cv.notify_all();
+    }
+
+    /// Wait for a request or the timeout; returns whether a full pass was asked.
+    fn wait(&self, timeout: Duration) -> bool {
+        let guard = lock(&self.request);
+        let (mut guard, _) = self
+            .cv
+            .wait_timeout_while(guard, timeout, |r| r.is_none())
+            .unwrap_or_else(|e| e.into_inner());
+        guard.take().unwrap_or(false)
+    }
+}
+
+/// State shared by the tray, the threads and the commands.
+#[derive(Default)]
+pub struct Shared {
+    core: OnceLock<Arc<Core>>,
+    startup_error: Mutex<Option<String>>,
+    intent: Mutex<Option<Intent>>,
+    refresher: Refresher,
+    /// The title and health row last drawn, so the sync tick redraws only on
+    /// a change.
+    drawn: Mutex<Option<(String, String, bool)>>,
+}
+
+impl Shared {
+    fn core(&self) -> Result<Arc<Core>, String> {
+        if let Some(core) = self.core.get() {
+            return Ok(core.clone());
+        }
+        Err(lock(&self.startup_error)
+            .clone()
+            .unwrap_or_else(|| "cswap is starting".into()))
+    }
+}
+
+type SharedState<'a> = State<'a, Arc<Shared>>;
+
+pub fn run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let first_view = launch::requested_view(&args);
+    let shared = Arc::new(Shared::default());
+    tauri::Builder::default()
+        // First, so a second launch exits before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let args = argv.get(1..).unwrap_or_default();
+            let quiet = args.iter().any(|a| a == "--tray" || a == "--autostart");
+            if let Some(view) = launch::requested_view(args).or((!quiet).then_some(View::Overview))
+            {
+                show(app, intent(view));
+            }
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
+        .manage(shared)
+        .invoke_handler(tauri::generate_handler![
+            status,
+            take_intent,
+            snapshot,
+            refresh,
+            switch_to,
+            switch,
+            set_policy,
+            get_settings,
+            set_setting,
+            login,
+            add_from_current,
+            add_token,
+            remove,
+            history,
+            open_log,
+            auto_log,
+            watch_auto,
+            set_auto_switch,
+        ])
+        .setup(move |app| {
+            setup(app, first_view)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the dashboard hides it; the tray keeps running.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                let _ = window.emit("window-hidden", ());
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building the cswap tray app")
+        .run(|_app, event| {
+            // No window open is not a reason to quit; Quit in the menu is.
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event
+                && code.is_none()
+            {
+                api.prevent_exit();
+            }
+        });
+}
+
+fn intent(view: View) -> Intent {
+    Intent {
+        view: view.as_str(),
+        dialog: None,
+        number: None,
+    }
+}
+
+fn setup(app: &mut tauri::App, first_view: Option<View>) -> Result<(), Box<dyn std::error::Error>> {
+    // A tray app: no Dock icon, no Cmd-Tab entry; the dashboard still opens.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+    let starting = MenuItem::with_id(app, "starting", "Starting…", false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, Action::Quit.id(), "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&starting, &quit])?;
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        .icon_as_template(true)
+        .tooltip("cswap")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
+        .build(app)?;
+
+    if let Some(view) = first_view {
+        show(app.handle(), intent(view));
+    }
+    let handle = app.handle().clone();
+    std::thread::Builder::new()
+        .name("cswap-start".into())
+        .spawn(move || start(handle))?;
+    Ok(())
+}
+
+fn shared<R: Runtime>(app: &AppHandle<R>) -> Arc<Shared> {
+    app.state::<Arc<Shared>>().inner().clone()
+}
+
+/// Open the account store, start the engine when auto-switch is on, and
+/// start the worker threads. Runs on its own thread: opening blocks.
+fn start<R: Runtime>(app: AppHandle<R>) {
+    let shared = shared(&app);
+    let core = match Core::open() {
+        Ok(core) => core,
+        Err(e) => {
+            log::error!(target: "cswap::tray", "could not open the account store: {e}");
+            notify(&app, "cswap could not start", &e);
+            *lock(&shared.startup_error) = Some(e.clone());
+            let _ = app.emit("core-error", e);
+            draw_error(&app);
+            return;
+        }
+    };
+    let _ = shared.core.set(core.clone());
+    if let Err(e) = core.ensure_engine() {
+        notify(&app, "Auto-switch failed to start", &e);
+    }
+    let _ = app.emit("core-ready", ());
+    draw(&app, &core);
+
+    let (a, c) = (app.clone(), core.clone());
+    let _ = std::thread::Builder::new()
+        .name("cswap-refresh".into())
+        .spawn(move || refresh_loop(a, c));
+    let _ = std::thread::Builder::new()
+        .name("cswap-sync".into())
+        .spawn(move || sync_loop(app, core));
+}
+
+/// Display refresh on the user's interval, or sooner on request.
+fn refresh_loop<R: Runtime>(app: AppHandle<R>, core: Arc<Core>) {
+    let shared = shared(&app);
+    let mut full = false;
+    loop {
+        refresh_now(&app, &core, full);
+        let interval = Duration::from_secs(core.settings().refresh_interval);
+        full = shared.refresher.wait(interval);
+    }
+}
+
+fn refresh_now<R: Runtime>(app: &AppHandle<R>, core: &Core, full: bool) -> Option<SnapshotView> {
+    match core.refresh(full)? {
+        Ok((snap, notice)) => {
+            let view = core.view(&snap);
+            let _ = app.emit("snapshot", &view);
+            if let Some(n) = notice {
+                notify(app, &n.title, &n.body);
+            }
+            draw(app, core);
+            Some(view)
+        }
+        Err(e) => {
+            // Keep the last good snapshot rather than blanking the menu.
+            log::debug!(target: "cswap::tray", "snapshot failed: {e}");
+            None
+        }
+    }
+}
+
+/// Once a second: switches made elsewhere, engine events, and the title's
+/// countdown and health row.
+fn sync_loop<R: Runtime>(app: AppHandle<R>, core: Arc<Core>) {
+    let shared = shared(&app);
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if core.active_changed() {
+            shared.refresher.request(false);
+        }
+        let drained = core.drain_engine();
+        for entry in &drained.entries {
+            let _ = app.emit("engine-event", entry);
+        }
+        for n in &drained.notices {
+            notify(&app, &n.title, &n.body);
+        }
+        if drained.switched || drained.stopped {
+            shared.refresher.request(false);
+        }
+        if drained.stopped {
+            let _ = app.emit("engine", core.engine_view());
+            draw(&app, &core);
+        } else {
+            draw_if_changed(&app, &core);
+        }
+    }
+}
+
+fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        log::debug!(target: "cswap::tray", "notification failed: {e}");
+    }
+}
+
+fn show<R: Runtime>(app: &AppHandle<R>, intent: Intent) {
+    *lock(&shared(app).intent) = Some(intent.clone());
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    let _ = app.emit("navigate", intent);
+}
+
+// -- tray rendering ------------------------------------------------------------
+
+fn title_and_health(core: &Core) -> (String, String, bool) {
+    let settings = core.settings();
+    let (health, attention) = core.health();
+    let snap = core.cached_snapshot();
+    let active = snap
+        .as_ref()
+        .and_then(|s| s.accounts.iter().find(|a| a.is_active));
+    let title = format::format_title(active, &settings, core.now(), attention);
+    (title, health, attention)
+}
+
+fn draw_if_changed<R: Runtime>(app: &AppHandle<R>, core: &Core) {
+    let now = title_and_health(core);
+    let drawn = lock(&shared(app).drawn).clone();
+    match drawn {
+        // The health row's text and the title change on their own (ages,
+        // countdowns); the menu is rebuilt for either.
+        Some(prev) if prev == now => {}
+        _ => draw(app, core),
+    }
+}
+
+/// Rebuild the tray menu and title from the core's current state. The data is
+/// gathered here (blocking reads); the menu is built on the main thread.
+fn draw<R: Runtime>(app: &AppHandle<R>, core: &Core) {
+    let (title, health, attention) = title_and_health(core);
+    *lock(&shared(app).drawn) = Some((title.clone(), health.clone(), attention));
+    let settings = core.settings();
+    let snap = core.cached_snapshot();
+    let history = core.history();
+    let threshold = core.autoswitch_settings().threshold;
+    let start_at_login = app.autolaunch().is_enabled().unwrap_or(false);
+    let nodes = menu_model::build(&MenuInput {
+        snapshot: snap.as_ref(),
+        settings: &settings,
+        health: (health, attention),
+        threshold,
+        start_at_login,
+        history: &history,
+        now: core.now(),
+    });
+    apply(app, nodes, title);
+}
+
+fn draw_error<R: Runtime>(app: &AppHandle<R>) {
+    let error = lock(&shared(app).startup_error).clone().unwrap_or_default();
+    let nodes = vec![
+        Node::Item {
+            label: format!("⚠ {}", format::menu_note(&error, 60)),
+            action: None,
+            checked: None,
+        },
+        Node::Separator,
+        Node::Item {
+            label: "Quit".into(),
+            action: Some(Action::Quit),
+            checked: None,
+        },
+    ];
+    apply(app, nodes, "⚠".into());
+}
+
+fn apply<R: Runtime>(app: &AppHandle<R>, nodes: Vec<Node>, title: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(tray) = handle.tray_by_id(TRAY_ID) else {
+            return;
+        };
+        let mut counter = 0;
+        match build_items(&handle, &nodes, &mut counter).and_then(|items| {
+            let refs: Vec<&dyn IsMenuItem<R>> =
+                items.iter().map(|i| i as &dyn IsMenuItem<R>).collect();
+            Menu::with_items(&handle, &refs)
+        }) {
+            Ok(menu) => {
+                let _ = tray.set_menu(Some(menu));
+            }
+            Err(e) => log::warn!(target: "cswap::tray", "could not build the tray menu: {e}"),
+        }
+        // macOS draws a title beside the icon; elsewhere it is the tooltip.
+        #[cfg(target_os = "macos")]
+        let _ = tray.set_title(Some(title.as_str()));
+        let _ = tray.set_tooltip(Some(format::tooltip(&title)));
+    });
+}
+
+fn build_items<R: Runtime>(
+    app: &AppHandle<R>,
+    nodes: &[Node],
+    counter: &mut usize,
+) -> tauri::Result<Vec<MenuItemKind<R>>> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        out.push(match node {
+            Node::Separator => PredefinedMenuItem::separator(app)?.kind(),
+            Node::Item {
+                label,
+                action,
+                checked,
+            } => {
+                let enabled = action.is_some();
+                let id = action.as_ref().map(Action::id).unwrap_or_else(|| {
+                    *counter += 1;
+                    format!("inert-{counter}")
+                });
+                match checked {
+                    Some(c) => {
+                        CheckMenuItem::with_id(app, id, label, enabled, *c, None::<&str>)?.kind()
+                    }
+                    None => MenuItem::with_id(app, id, label, enabled, None::<&str>)?.kind(),
+                }
+            }
+            Node::Submenu { label, children } => {
+                let items = build_items(app, children, counter)?;
+                let refs: Vec<&dyn IsMenuItem<R>> =
+                    items.iter().map(|i| i as &dyn IsMenuItem<R>).collect();
+                Submenu::with_items(app, label, true, &refs)?.kind()
+            }
+        });
+    }
+    Ok(out)
+}
+
+// -- menu actions --------------------------------------------------------------
+
+fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    let Some(action) = Action::parse(id) else {
+        return;
+    };
+    if action == Action::Quit {
+        if let Some(core) = shared(app).core.get() {
+            core.engine.stop();
+        }
+        app.exit(0);
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let shared = shared(&app);
+        let Ok(core) = shared.core() else {
+            return;
+        };
+        handle_action(&app, &shared, &core, action);
+    });
+}
+
+fn notify_result<R: Runtime>(app: &AppHandle<R>, result: Result<String, String>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(e) => {
+            notify(app, "cswap", &e);
+            false
+        }
+    }
+}
+
+fn notify_switched<R: Runtime>(app: &AppHandle<R>) {
+    notify(
+        app,
+        "Account switched",
+        "Switch takes effect within ~30s — restart Claude Code to apply immediately.",
+    );
+}
+
+fn handle_action<R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &Shared,
+    core: &Arc<Core>,
+    action: Action,
+) {
+    let current = |num: &str| {
+        core.cached_snapshot()
+            .and_then(|s| s.accounts.into_iter().find(|a| a.number == num))
+    };
+    let settings_change = |f: &dyn Fn(&mut crate::settings::TraySettings)| {
+        if let Err(e) = core.update_settings(f) {
+            notify(app, "cswap", &e);
+        }
+    };
+    match action {
+        Action::RestartEngine => {
+            if let Err(e) = core.engine.start(false) {
+                notify(app, "Auto-switch failed to start", &e);
+            }
+        }
+        Action::SwitchTo(n) => {
+            if notify_result(app, core.switch_to(&n)) {
+                notify_switched(app);
+            }
+        }
+        Action::Rotate | Action::Best | Action::NextAvailable => {
+            let strategy = match action {
+                Action::Rotate => "rotate",
+                Action::Best => "best",
+                _ => "next-available",
+            };
+            if notify_result(app, core.switch(strategy)) {
+                notify_switched(app);
+            }
+        }
+        Action::AddSignIn => {
+            if let Err(e) = core.open_login_terminal() {
+                notify(app, "cswap", &e);
+            }
+        }
+        Action::AddCurrent | Action::RefreshCredentials => {
+            notify_result(app, core.add_from_current());
+        }
+        Action::AddToken => show(
+            app,
+            Intent {
+                view: View::Overview.as_str(),
+                dialog: Some("add-token"),
+                number: None,
+            },
+        ),
+        Action::Remove(n) => show(
+            app,
+            Intent {
+                view: View::Overview.as_str(),
+                dialog: Some("remove"),
+                number: Some(n),
+            },
+        ),
+        Action::ToggleDisabled(n) => {
+            let on = !current(&n).is_some_and(|a| a.disabled);
+            notify_result(app, core.set_policy(&n, "disabled", &json!(on)));
+        }
+        Action::ToggleFallback(n) => {
+            let on = !current(&n).is_some_and(|a| a.fallback);
+            notify_result(app, core.set_policy(&n, "fallback", &json!(on)));
+        }
+        Action::OpenLog => {
+            if let Err(e) = core.open_log() {
+                notify(app, "cswap", &e);
+            }
+        }
+        Action::ToggleShowName => settings_change(&|s| s.show_account_name = !s.show_account_name),
+        Action::TitlePct(mode) => settings_change(&|s| s.title_pct = mode.clone()),
+        Action::ToggleTitleScoped => settings_change(&|s| s.title_scoped = !s.title_scoped),
+        Action::ToggleTitleCountdown => {
+            settings_change(&|s| s.title_countdown = !s.title_countdown)
+        }
+        Action::Interval(secs) => settings_change(&|s| s.refresh_interval = secs),
+        Action::ToggleAutoSwitch => {
+            let on = !core.settings().auto_switch_enabled;
+            if let Err(e) = core.set_auto_switch(on, false) {
+                notify(app, "Auto-switch failed to start", &e);
+            }
+            let _ = app.emit("engine", core.engine_view());
+        }
+        Action::Threshold(pct) => {
+            if let Err(e) = core.set_core_setting("autoswitch.threshold", &pct.to_string()) {
+                notify(app, "cswap", &format!("Couldn't set threshold: {e}"));
+            }
+        }
+        Action::ToggleStartAtLogin => {
+            if let Err(e) = set_start_at_login(app, !app.autolaunch().is_enabled().unwrap_or(false))
+            {
+                notify(app, "cswap", &e);
+            }
+        }
+        Action::OpenDashboard => show(app, intent(View::Overview)),
+        Action::RefreshNow => shared.refresher.request(true),
+        Action::Quit => {}
+    }
+    after_change(app, shared, core);
+}
+
+/// Redraw now, and refresh the snapshot so the change shows everywhere.
+fn after_change<R: Runtime>(app: &AppHandle<R>, shared: &Shared, core: &Core) {
+    draw(app, core);
+    let _ = app.emit("settings", settings_view(app, core));
+    shared.refresher.request(false);
+}
+
+fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
+    let launcher = app.autolaunch();
+    let result = if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    result.map_err(|e| format!("Couldn't change Start at login: {e}"))
+}
+
+// -- commands ------------------------------------------------------------------
+
+async fn blocking<T: Send + 'static>(
+    state: &SharedState<'_>,
+    f: impl FnOnce(Arc<Core>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let core = state.core()?;
+    tauri::async_runtime::spawn_blocking(move || f(core))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusView {
+    ready: bool,
+    error: Option<String>,
+}
+
+#[tauri::command]
+fn status(state: SharedState<'_>) -> StatusView {
+    StatusView {
+        ready: state.core.get().is_some(),
+        error: lock(&state.startup_error).clone(),
+    }
+}
+
+/// The view the dashboard was opened for, once.
+#[tauri::command]
+fn take_intent(state: SharedState<'_>) -> Option<Intent> {
+    lock(&state.intent).take()
+}
+
+/// The current snapshot: a new pass (store-paced), or the last one while a
+/// pass is running elsewhere.
+#[tauri::command]
+async fn snapshot(app: AppHandle, state: SharedState<'_>) -> Result<Option<SnapshotView>, String> {
+    blocking(&state, move |core| {
+        Ok(refresh_now(&app, &core, false)
+            .or_else(|| core.cached_snapshot().map(|s| core.view(&s))))
+    })
+    .await
+}
+
+/// An explicit refresh (a full, store-governed pass).
+#[tauri::command]
+async fn refresh(app: AppHandle, state: SharedState<'_>) -> Result<Option<SnapshotView>, String> {
+    blocking(&state, move |core| {
+        Ok(
+            refresh_now(&app, &core, true)
+                .or_else(|| core.cached_snapshot().map(|s| core.view(&s))),
+        )
+    })
+    .await
+}
+
+fn changed<R: Runtime>(app: &AppHandle<R>, core: &Core) {
+    after_change(app, &shared(app), core);
+}
+
+#[tauri::command]
+async fn switch_to(
+    app: AppHandle,
+    state: SharedState<'_>,
+    number: String,
+) -> Result<String, String> {
+    blocking(&state, move |core| {
+        let r = core.switch_to(&number);
+        changed(&app, &core);
+        r
+    })
+    .await
+}
+
+/// `rotate`, `best` or `next-available`.
+#[tauri::command]
+async fn switch(
+    app: AppHandle,
+    state: SharedState<'_>,
+    strategy: String,
+) -> Result<String, String> {
+    blocking(&state, move |core| {
+        let r = core.switch(&strategy);
+        changed(&app, &core);
+        r
+    })
+    .await
+}
+
+/// `field`: `disabled`, `fallback`, `threshold`, `priority` or `alias`.
+#[tauri::command]
+async fn set_policy(
+    app: AppHandle,
+    state: SharedState<'_>,
+    number: String,
+    field: String,
+    value: Value,
+) -> Result<String, String> {
+    blocking(&state, move |core| {
+        let r = core.set_policy(&number, &field, &value);
+        changed(&app, &core);
+        r
+    })
+    .await
+}
+
+fn settings_view<R: Runtime>(app: &AppHandle<R>, core: &Core) -> Value {
+    let auto = core.autoswitch_settings();
+    json!({
+        "tray": core.settings(),
+        "autoswitch": {
+            "threshold": auto.threshold,
+            "weeklyThreshold": auto.weekly_threshold,
+            "strategy": auto.strategy,
+            "intervalSeconds": auto.interval_seconds,
+            "cooldownSeconds": auto.cooldown_seconds,
+            "hysteresisPct": auto.hysteresis_pct,
+            "model": auto.model,
+        },
+        "strategies": cswap_core::settings::AUTOSWITCH_STRATEGIES,
+        "startAtLogin": app.autolaunch().is_enabled().unwrap_or(false),
+        "logPath": core.log_path(),
+    })
+}
+
+#[tauri::command]
+async fn get_settings(app: AppHandle, state: SharedState<'_>) -> Result<Value, String> {
+    blocking(&state, move |core| Ok(settings_view(&app, &core))).await
+}
+
+/// `tray.<field>` (a tray setting), `startAtLogin`, or a core dotted key such
+/// as `autoswitch.threshold` (null unsets it).
+#[tauri::command]
+async fn set_setting(
+    app: AppHandle,
+    state: SharedState<'_>,
+    key: String,
+    value: Value,
+) -> Result<Value, String> {
+    blocking(&state, move |core| {
+        let result = if let Some(field) = key.strip_prefix("tray.") {
+            if field == "auto_switch_enabled" {
+                core.set_auto_switch(value.as_bool().unwrap_or(false), false)
+            } else {
+                let mut rejected = None;
+                core.update_settings(|s| rejected = s.set(field, &value).err())
+                    .and_then(|_| rejected.map_or(Ok(()), Err))
+            }
+        } else if key == "startAtLogin" {
+            set_start_at_login(&app, value.as_bool().unwrap_or(false))
+        } else if value.is_null() {
+            cswap_core::settings::unset_setting(&core.env, &core.switcher.backup_dir, &key)
+                .map(|_| ())
+                .map_err(|e| crate::state::error_text(&e))
+                .and_then(|_| core.engine.restart())
+        } else {
+            let raw = match &value {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            core.set_core_setting(&key, &raw)
+        };
+        changed(&app, &core);
+        result.map(|_| settings_view(&app, &core))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn login(state: SharedState<'_>) -> Result<(), String> {
+    blocking(&state, |core| core.open_login_terminal()).await
+}
+
+#[tauri::command]
+async fn add_from_current(app: AppHandle, state: SharedState<'_>) -> Result<String, String> {
+    blocking(&state, move |core| {
+        let r = core.add_from_current();
+        changed(&app, &core);
+        r
+    })
+    .await
+}
+
+#[tauri::command]
+async fn add_token(
+    app: AppHandle,
+    state: SharedState<'_>,
+    email: String,
+    token: String,
+) -> Result<String, String> {
+    blocking(&state, move |core| {
+        let r = core.add_token(&email, &token);
+        changed(&app, &core);
+        r
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove(app: AppHandle, state: SharedState<'_>, number: String) -> Result<String, String> {
+    blocking(&state, move |core| {
+        let r = core.remove(&number);
+        changed(&app, &core);
+        r
+    })
+    .await
+}
+
+#[tauri::command]
+async fn history(state: SharedState<'_>) -> Result<Vec<String>, String> {
+    blocking(&state, |core| Ok(core.history())).await
+}
+
+#[tauri::command]
+async fn open_log(state: SharedState<'_>) -> Result<(), String> {
+    blocking(&state, |core| core.open_log()).await
+}
+
+#[tauri::command]
+async fn auto_log(state: SharedState<'_>) -> Result<Vec<LogEntry>, String> {
+    blocking(&state, |core| Ok(core.log_entries())).await
+}
+
+/// The Auto view opened (`true`) or closed.
+#[tauri::command]
+async fn watch_auto(
+    app: AppHandle,
+    state: SharedState<'_>,
+    open: bool,
+) -> Result<EngineView, String> {
+    blocking(&state, move |core| {
+        let r = core.watch_auto(open);
+        draw(&app, &core);
+        r.map(|_| core.engine_view())
+    })
+    .await
+}
+
+/// Go live (`true`) or back to off; `keep_watching` keeps a dry-run engine
+/// running for the Auto view.
+#[tauri::command]
+async fn set_auto_switch(
+    app: AppHandle,
+    state: SharedState<'_>,
+    enabled: bool,
+    keep_watching: bool,
+) -> Result<EngineView, String> {
+    blocking(&state, move |core| {
+        let r = core.set_auto_switch(enabled, keep_watching);
+        changed(&app, &core);
+        r.map(|_| core.engine_view())
+    })
+    .await
+}

@@ -1,0 +1,39 @@
+[package]
+name = "cswap-tray"
+description = "Tray app and dashboard for cswap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "cswap_tray"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "cswap-tray"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cswap-core.workspace = true
+# The CLI crate, for its rotating log file only: the tray writes the same
+# `claude-swap.log`, whose switch lines the history menu reads back.
+cswap = { path = "../../../crates/cli" }
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+# Set by `tauri build`: serve the bundled frontend instead of the dev server.
+custom-protocol = ["tauri/custom-protocol"]

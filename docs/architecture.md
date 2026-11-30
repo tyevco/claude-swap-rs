@@ -14,7 +14,7 @@ auto-switch) that this codebase reproduces.
 |---|---|
 | `crates/core` (`cswap-core`) | Everything with account logic. Synchronous; no async runtime. |
 | `crates/cli` (`cswap`) | Ports `cli.py` and `logging_config.py`: argument parsing (`parse`), command behaviour and `main()`'s process setup (`commands`, `lib`; `auto`, `run`, `export`, `import`, `import-usage`, `tui`, `watch`, `menubar` and `upgrade` not yet ported), the rotating log file (`logging`). Binaries `cswap` and `claude-swap`. |
-| `apps/tray` | Tauri tray app and dashboard (not started). Thin commands over `cswap-core`. |
+| `apps/tray` (`cswap-tray`) | Replaces `menubar.py`, `launch_agent.py`, `app_bundle.py` and `tui/`: the Tauri tray app and dashboard (Svelte frontend in `apps/tray/src`). Thin commands over `cswap-core`; hosts its auto-switch engine in-process. Module map in `src-tauri/src/lib.rs`; behaviour in [tray.md](tray.md). |
 
 ## Modules of `cswap-core`
 
@@ -54,4 +54,4 @@ auto-switch) that this codebase reproduces.
 | `transfer` | `transfer.py` | `export` / `import` (envelope format 1: slim or `--full` credentials and config, `--account`, dead-token heal, `--force`), `import-usage` (another machine's `list --json` through `UsageStore::adopt`, `--hold`) |
 | `migrations` | `migrations.py` | Run-once migrations recorded in `.migrations.json` (run by `Switcher::new`): the pre-0.19 macOS Keychain move from service `claude-code` to `claude-swap` |
 
-Every module of the Python version is ported. The tray app (`apps/tray`) is next.
+Every module of the Python version is ported.
