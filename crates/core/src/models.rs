@@ -293,7 +293,8 @@ pub struct AccountsSnapshot {
 /// and the steps completed so far.
 ///
 /// Rolling back needs the switcher (it rewrites the live credential and the
-/// sequence record), so it lives there; this holds the state and the order.
+/// sequence record), so it lives there (`Switcher::rollback_switch`); this
+/// holds the state and the order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchTransaction {
     pub original_credentials: String,
