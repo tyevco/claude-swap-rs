@@ -11,7 +11,6 @@
 //! `--json` output keep their shape.
 
 use std::collections::HashSet;
-use std::io::IsTerminal;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
@@ -19,6 +18,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::http::{self, Cause, Headers, Request, Response, Stage, TransportError};
+use crate::printer::Printer;
 use crate::{Env, poll_policy, pyjson};
 
 pub const OAUTH_BETA_HEADER: &str = "oauth-2025-04-20";
@@ -160,7 +160,7 @@ fn py_float(v: &Value) -> Option<f64> {
 }
 
 /// `float(s)` for a string: surrounding whitespace allowed, `inf`/`nan` read.
-fn py_float_str(s: &str) -> Option<f64> {
+pub(crate) fn py_float_str(s: &str) -> Option<f64> {
     s.trim().replace('_', "").parse::<f64>().ok()
 }
 
@@ -1487,7 +1487,7 @@ fn parse_identity(data: &Value, email_key: &str) -> Option<Identity> {
 /// Call the persist callback, warning loudly on failure: in the log, and on
 /// stderr (never stdout, which carries `--json` output).
 fn persist(
-    env: &Env,
+    printer: &Printer,
     callback: Option<PersistFn<'_>>,
     account_num: &str,
     email: &str,
@@ -1500,36 +1500,11 @@ fn persist(
              The refresh token on disk may now be stale; if the next refresh fails with \
              invalid_grant, re-run `cswap --add-account` after logging in."
         );
-        print_warning_stderr(
-            &format!(
-                "Warning: failed to save refreshed token for account {account_num} ({email}). \
-                 If the next refresh fails, re-run `cswap --add-account` after logging in."
-            ),
-            colors_enabled_for_stdout(env),
-        );
+        printer.warning_stderr(&format!(
+            "Warning: failed to save refreshed token for account {account_num} ({email}). \
+             If the next refresh fails, re-run `cswap --add-account` after logging in."
+        ));
     }
-}
-
-/// `printer.warning(msg, file=sys.stderr)`: the message in the dark theme's
-/// yellow when colours are on.
-fn print_warning_stderr(msg: &str, color: bool) {
-    if color {
-        eprintln!("\x1b[33m{msg}\x1b[0m");
-    } else {
-        eprintln!("{msg}");
-    }
-}
-
-/// `printer.colors_enabled()`: `NO_COLOR` off, `FORCE_COLOR` on, else a
-/// terminal on stdout that is not `TERM=dumb`.
-fn colors_enabled_for_stdout(env: &Env) -> bool {
-    if env.var("NO_COLOR").is_some() {
-        return false;
-    }
-    if env.var("FORCE_COLOR").is_some() {
-        return true;
-    }
-    std::io::stdout().is_terminal() && env.var("TERM").is_none_or(|t| t != "dumb")
 }
 
 /// Saves a refreshed credential: `(account_num, email, credentials)`.
@@ -1554,6 +1529,8 @@ pub struct FetchOptions<'a> {
     pub last_usage: Option<&'a Value>,
     /// Log a line for each usage endpoint request.
     pub request_log: bool,
+    /// Styles the warning printed when a refreshed credential cannot be saved.
+    pub printer: Printer,
 }
 
 // ---------------------------------------------------------------------------
@@ -2194,7 +2171,7 @@ impl OAuthClient {
                 working = fresh;
                 if opts.refresh_via.is_none() {
                     persist(
-                        &self.env,
+                        &opts.printer,
                         opts.persist_credentials,
                         account_num,
                         email,
@@ -2282,7 +2259,7 @@ impl OAuthClient {
         working = fresh;
         if opts.refresh_via.is_none() {
             persist(
-                &self.env,
+                &opts.printer,
                 opts.persist_credentials,
                 account_num,
                 email,

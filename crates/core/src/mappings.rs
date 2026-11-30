@@ -1,5 +1,5 @@
 //! Directory → account mappings for `cswap run` auto-resolution. Ports
-//! `mappings.py` (and `models.get_timestamp`, as [`timestamp`]).
+//! `mappings.py`.
 //!
 //! Maps a normalized absolute directory path to a stored account identity
 //! (email + organizationUuid). `cswap run` with no account argument resolves
@@ -22,16 +22,11 @@ use serde_json::{Map, Value, json};
 
 use crate::credentials::services::resolve_lenient;
 use crate::fsutil::{WriteOptions, atomic_write_text};
+use crate::models::get_timestamp;
 use crate::{Env, Platform, Result, pyjson};
 
 pub const SCHEMA_VERSION: u64 = 1;
 pub const MAPPINGS_FILE: &str = "mappings.json";
-
-/// The current UTC time as `YYYY-MM-DDTHH:MM:SSZ` (`models.get_timestamp`).
-pub fn timestamp(env: &Env) -> String {
-    let now: chrono::DateTime<chrono::Utc> = env.clock.now().into();
-    now.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
 
 /// Normalize a path to a stable, comparable mapping key.
 ///
@@ -133,7 +128,7 @@ impl MappingStore {
             json!({
                 "email": email,
                 "organizationUuid": org_uuid,
-                "added": timestamp(&self.env),
+                "added": get_timestamp(&self.env),
             }),
         );
         self.write(&mappings)
