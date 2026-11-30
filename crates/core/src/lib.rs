@@ -9,11 +9,18 @@ pub mod clock;
 pub mod env;
 pub mod error;
 pub mod fsutil;
+pub mod http;
 pub mod keychain;
+pub mod lines;
 pub mod locking;
 pub mod macos_keychain;
+pub mod oauth;
 pub mod paths;
+pub mod poll_policy;
+pub mod pyjson;
 pub mod spawn;
+#[cfg(test)]
+pub(crate) mod testlog;
 
 pub use env::{Env, NetworkPolicy, Platform};
 pub use error::{Error, Result};

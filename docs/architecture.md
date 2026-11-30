@@ -26,12 +26,17 @@ auto-switch) that this codebase reproduces.
 | `clock` | | `Clock`, `SystemClock`, `FakeClock` |
 | `keychain` | | `Keychain` trait and `MemoryKeychain` |
 | `fsutil` | `fsutil.py` | Atomic publish, Windows-tolerant replace/read, symlinks and junctions |
+| `http` | `urllib` + `truststore` | The HTTP client (ureq, OS trust store), loopback-only guard for tests |
+| `lines` | `lines.py` | Per-window switch lines, line headroom, the binding window |
 | `macos_keychain` | `macos_keychain.py` | `SecurityKeychain`: the `Keychain` trait over `/usr/bin/security` |
+| `oauth` | `oauth.py` | Token refresh, profile, usage endpoint and header probe; usage readings and their windows |
 | `spawn` | `spawn.py` | Helper processes with a timeout |
 | `paths` | `paths.py` | Claude Code's config and credential paths, the backup root, legacy migration |
+| `poll_policy` | `poll_policy.py` | Usage-endpoint cadence: intervals, 429 backoff, scoped-probe pauses |
+| `pyjson` | `json.dumps` | JSON text byte-for-byte as Python writes it |
 
 Not yet ported: `credentials`,
-`process_detection`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
+`process_detection`, `subscription`, `usage_store`,
 `pace`, `snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `settings`,
 `autoswitch`, `signin`, `session`, `mappings`, `transfer`, `migrations`, `update_check`.
 
