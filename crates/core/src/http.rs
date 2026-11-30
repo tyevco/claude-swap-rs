@@ -180,9 +180,59 @@ impl std::fmt::Display for TransportError {
     }
 }
 
+/// Redirects followed by hand in a loopback-only `Env`, as ureq's default.
+const MAX_REDIRECTS: u32 = 10;
+
 /// Send one request. Any status is a [`Response`]; a failure before a status
 /// line arrives is a [`TransportError`].
+///
+/// A loopback-only `Env` follows redirects itself, checking every hop, so a
+/// redirect can never carry a test's request off the machine.
 pub fn send(env: &Env, req: &Request) -> Result<Response, TransportError> {
+    if env.network != NetworkPolicy::LoopbackOnly {
+        return send_once(env, req);
+    }
+    let mut req = req.clone();
+    for _ in 0..MAX_REDIRECTS {
+        let resp = send_once(env, &req)?;
+        let location = match resp.status {
+            301 | 302 | 303 | 307 | 308 => resp.headers.get("location").map(str::to_owned),
+            _ => None,
+        };
+        let Some(location) = location else {
+            return Ok(resp);
+        };
+        req.url = resolve_location(&req.url, &location);
+        if matches!(resp.status, 301..=303) {
+            req.method = Method::Get;
+            req.body = None;
+        }
+    }
+    Err(TransportError::new(
+        Stage::AwaitingReply,
+        Cause::Network,
+        "TooManyRedirects",
+    ))
+}
+
+/// A `Location` against the URL it answered: absolute as is, an absolute path
+/// on the same origin.
+fn resolve_location(base: &str, location: &str) -> String {
+    if location.contains("://") {
+        return location.to_owned();
+    }
+    let origin_end = base
+        .find("://")
+        .and_then(|i| base[i + 3..].find('/').map(|j| i + 3 + j))
+        .unwrap_or(base.len());
+    format!(
+        "{}/{}",
+        &base[..origin_end],
+        location.trim_start_matches('/')
+    )
+}
+
+fn send_once(env: &Env, req: &Request) -> Result<Response, TransportError> {
     let uri: ureq::http::Uri = req
         .url
         .parse()
@@ -249,8 +299,14 @@ fn agent(env: &Env, host: &str, https: bool, timeout: Duration) -> Agent {
     if let Some(certs) = ssl_cert_file(env) {
         tls = tls.root_certs(RootCerts::Specific(Arc::new(certs)));
     }
+    let redirects = if env.network == NetworkPolicy::LoopbackOnly {
+        0
+    } else {
+        MAX_REDIRECTS
+    };
     Agent::config_builder()
         .http_status_as_error(false)
+        .max_redirects(redirects)
         .tls_config(tls.build())
         .proxy(proxy_for(env, host, https))
         .timeout_resolve(t)
@@ -732,6 +788,41 @@ mod tests {
         .unwrap();
         assert_eq!(resp.status, 502);
         assert_eq!(resp.body.unwrap_err().name, "IncompleteRead");
+    }
+
+    #[test]
+    fn a_loopback_only_env_follows_a_local_redirect() {
+        let (_t, env) = env();
+        let server = FakeServer::start(|r| {
+            if r.path == "/start" {
+                Reply::with_headers(302, [("Location", "/end")], b"")
+            } else {
+                Reply::with_headers(200, Vec::<(String, String)>::new(), b"done")
+            }
+        });
+        let resp = send(
+            &env,
+            &Request::get(format!("{}/start", server.origin), Duration::from_secs(2)),
+        )
+        .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body.unwrap(), b"done");
+        assert_eq!(server.paths(), ["/start", "/end"]);
+    }
+
+    #[test]
+    fn a_loopback_only_env_refuses_a_redirect_off_the_machine() {
+        let (_t, env) = env();
+        let server = FakeServer::start(|_| {
+            Reply::with_headers(302, [("Location", "https://example.com/x")], b"")
+        });
+        let err = send(
+            &env,
+            &Request::get(server.origin.clone(), Duration::from_secs(2)),
+        )
+        .unwrap_err();
+        assert_eq!(err.stage, Stage::NotSent);
+        assert_eq!(server.requests().len(), 1);
     }
 
     #[test]
