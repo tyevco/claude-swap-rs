@@ -13,15 +13,22 @@
 //! | [`files`] | `__init__` setup: `_setup_directories`, `_read_json`, `_write_json`, `_salvage_unreadable`, `_is_running_in_container`, `_validate_email`, `_get_claude_config_path` |
 //! | [`roster`] | `sequence.json` reads and identity lookups: `_init_sequence_file`, `_get_sequence_data(_migrated)`, `_migrate_org_fields`, `_get_next_account_number`, `_get_current_account`, `_get_current_identity_triple`, `_find_account_slot`, `_account_exists`, `_account_kind`, `_find_account_by_alias`, `_alias_in_use`, `_resolve_account_identifier`, `_get_display_tag`, `_tag_suffix`, `_refuse_session_shell`, `slot_for_directory`, `list_mappings`, `resolve_account`, `set_alias`, `unset_alias`, `list_aliases`, `account_email`, `current_account_number`, `has_live_login`, `account_identity`, `backfill_account_uuid` |
 //! | [`credentials_io`] | the keychain-capability glue and backup wrappers: `_use_keychain`, `_read_credentials`, `_read_active_credentials`, `_refuse_degraded_capture`, `_read_capture_credentials`, `_write_credentials`, `_prepare_credentials_for_activation`, `_uses_file_backup_backend`, `_backup_enc_path`, `_post_backup_write`, `_read/_write/_delete_account_credentials(_strict/_ex)`, `_delete_account_files`, `_prune_mappings`, `_read/_write_account_config`, `_account_is_switchable`, the public `read/write_account_credentials`, `read_account_config`, `persist_backup_credentials` |
-//! | [`sessions`] | session-profile lifecycle: `_session_dir`, `_live_session_pids`, `_ensure_no_live_session`, `_invalidate_session_credentials`, `_session_profile_ahead`, `_adopt_session_credential(_locked)`, `_adopt_before_relocation`, `_delete_session_profile`, `live_session_pids_for` |
+//! | [`sessions`] | session-profile lifecycle: `_session_dir`, `_live_session_pids`, `_ensure_no_live_session`, `_invalidate_session_credentials`, `_session_profile_ahead`, `_adopt_session_credential(_locked)`, `_adopt_before_relocation`, `_delete_session_profile`, `live_session_pids_for`, `_token_status_lines` |
+//! | [`grant`] | the consume gate: `consume_backup_grant`, `_consume_backup_grant_locked`, `_live_login_holds`, `_retire_stash_entry`, `_adopt_stashed_successor`, `_DEMOTING_STASH_REASONS` |
+//! | [`unclaimed`] | `list_unclaimed_credentials`, and the gate's stash write and retire (fault points around the store's) |
+//! | [`verdict`] | the per-thread active-read verdict: `_record_active_verdict`, `_with_active_verdict`, `_active_verdict`, `_active_keychain_unavailable`, `_active_read_unreadable`, `_active_read_degraded` |
+//! | [`identity`] | `_live_identity_matches`, `_is_default_login_from_another_profile`, `_resolved_matches_slot_identity`, `_lineage_key` |
+//! | [`guards`] | the capture guards: `_reject_identity_drift_since_verify`, `_reject_credential_drift_since_verify`, `_reject_foreign_credential_capture`, `_reject_live_api_key_capture`, `_reject_cross_kind_collision` |
 //! | [`slots`] | renumbering: `swap_accounts`, `_read_backup_or_abort`, `_swap_accounts_locked`, `_delete_config_backup`, `_discard_staging`, `_stage_overlap_material`, `_swap_session_dirs`, `_rollback_swap`, `move_account`, `_relocate_locked` |
 //! | [`usage`] | usage and plan glue: `usage_entries_by_account`, `_subscription_store`, `_stored_subscription_plans`, `_plans_for_pass`, `refresh_subscription_plans`, `_collect_subscription_plans`, `accounts_snapshot`, `usage_fetch_stamps`, `usage_by_account` (stub), `set/clear_poll_policy_inputs`, `_poll_policy_inputs`, `_usage_settings`, `_probe_options` |
 //! | [`policy`] | per-account policy: `switchable_account_numbers`, `_disabled_from_data`, `USER_ACCOUNT_SETTINGS`, `_carried_settings`, `_policy_from_data`, `account_policies`, `is_account_disabled`, `disabled_account_numbers`, `_resolve_for_policy_write`, `set_account_threshold`, `set_account_priority`, `set_account_disabled`, `account_kind_for`, and the fallback account (below) |
 //!
-//! Several methods that Python defines after line 2,556 (the roster lookups
-//! and the session-profile lifecycle above) are ported here already, because
-//! nothing in this slice works without them. Later slices must not port them
-//! again.
+//! Slices 1 and 2 cover `switcher.py` up to `add_account` (line ~4,228);
+//! some later-defined methods (roster lookups, the session-profile lifecycle)
+//! came early with slice 1. Later slices must not port any of these again.
+//! The network calls go through `post_refresh` and
+//! `fetch_oauth_profile` (the `oauth` field's [`OAuthClient`]),
+//! which the test suite replaces.
 //!
 //! ## Fallback accounts
 //!
@@ -41,15 +48,15 @@
 //!   `usage_by_account`). `usage_entries_by_account`,
 //!   `refresh_subscription_plans` and `accounts_snapshot` are ported but
 //!   return that error until `_build_accounts_info` lands.
-//! - Absent: `consume_backup_grant` and everything after it in `switcher.py`:
-//!   the consume gate, `_read_account_credentials`' active-verdict state
-//!   (`_active_verdict_tls`, `_provenance_warned`, `_probe_verdicts`),
-//!   `_token_status_lines`, `list_unclaimed_credentials`,
-//!   `_live_identity_matches`, `_is_default_login_from_another_profile`,
-//!   `add_account`, `add_account_from_token`, `remove_account`, `purge`,
-//!   `switch`, `switch_to`, `_perform_switch`, `list_accounts`, `status`,
-//!   `_select_best_switchable`, `_fetch_account_usage`, `_plans_after_fetch`,
-//!   `_reject_live_api_key_capture`, and the rest of the usage collector.
+//! - Absent: `add_account` (line ~4,228) and everything after it in
+//!   `switcher.py`: `add_account_from_token`, `login_account`,
+//!   `remove_account`, `purge`, `switch`, `switch_to`, `_perform_switch`,
+//!   `list_accounts`, `status`, `_select_best_switchable`,
+//!   `_fetch_active_usage`, `_fetch_account_usage`, `_plans_after_fetch`,
+//!   and the rest of the usage collector.
+//! - `__init__` state only the usage collector reads: `_provenance_warned`
+//!   and `_probe_verdicts` (keyed by [`identity::LineageKey`]). They arrive
+//!   with `_fetch_active_usage`.
 //! - `__init__`'s `setup_logging` (the CLI's job) and `run_migrations` (the
 //!   `migrations` module is not ported) are not run by [`Switcher::new`].
 
@@ -57,21 +64,29 @@ pub mod console;
 pub mod credentials_io;
 pub mod files;
 pub mod format;
+pub mod grant;
+pub mod guards;
+pub mod identity;
 pub mod policy;
 pub mod roster;
 pub mod sessions;
 pub mod slots;
+pub mod unclaimed;
 pub mod usage;
+pub mod verdict;
 
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::thread::ThreadId;
 
-use crate::credentials::{BackupLayout, CredentialStore};
+use crate::credentials::{ActiveCredentials, BackupLayout, CredentialStore};
+use crate::oauth::OAuthClient;
 use crate::paths::{backup_root, legacy_backup_root, migrate_legacy_backup_dir};
 use crate::settings::UsageSettings;
 use crate::usage_store::UsageStore;
@@ -136,8 +151,14 @@ pub struct Switcher {
     /// [`Switcher::set_poll_policy_inputs`]).
     poll_inputs_override: Mutex<Option<PollInputs>>,
     usage_settings_cache: Mutex<Option<(SettingsStamp, UsageSettings)>>,
+    /// The token and profile endpoints.
+    pub(crate) oauth: OAuthClient,
+    /// The active read's verdict, per thread (see [`verdict`]).
+    active_verdicts: Mutex<HashMap<ThreadId, ActiveCredentials>>,
     #[cfg(test)]
     pub(crate) faults: testkit::FaultHook,
+    #[cfg(test)]
+    pub(crate) hooks: testkit::Hooks,
 }
 
 impl std::fmt::Debug for Switcher {
@@ -171,6 +192,7 @@ impl Switcher {
     /// A switcher over an explicit backup root, with no migration.
     pub fn at(env: Env, console: Console, interactive: bool, backup_dir: PathBuf) -> Self {
         let layout = BackupLayout::under(&backup_dir);
+        let oauth = OAuthClient::new(&env);
         Switcher {
             store: CredentialStore::new(env.clone(), layout.clone()),
             usage_store: UsageStore::new(&env, &backup_dir.join("cache")),
@@ -185,8 +207,12 @@ impl Switcher {
             poll_inputs_cache: Mutex::new(None),
             poll_inputs_override: Mutex::new(None),
             usage_settings_cache: Mutex::new(None),
+            oauth,
+            active_verdicts: Mutex::new(HashMap::new()),
             #[cfg(test)]
             faults: testkit::FaultHook::default(),
+            #[cfg(test)]
+            hooks: testkit::Hooks::default(),
         }
     }
 
@@ -205,8 +231,30 @@ impl Switcher {
         crate::oauth::epoch_secs(self.env.clock.now())
     }
 
+    /// POST a refresh grant (the token endpoint, bounded by
+    /// [`crate::oauth::REFRESH_TIMEOUT`]).
+    pub(crate) fn post_refresh(&self, credentials: &str) -> crate::oauth::RefreshOutcome {
+        #[cfg(test)]
+        if let Some(hook) = self.hooks.refresh() {
+            return hook(credentials);
+        }
+        self.oauth
+            .try_refresh_oauth_credentials(credentials, crate::oauth::REFRESH_TIMEOUT)
+    }
+
+    /// Resolve an access token to its account identity (advisory: `None`
+    /// is "unresolvable").
+    pub(crate) fn fetch_oauth_profile(&self, access_token: &str) -> Option<crate::oauth::Identity> {
+        #[cfg(test)]
+        if let Some(hook) = self.hooks.profile() {
+            return hook(access_token);
+        }
+        self.oauth.fetch_oauth_profile(access_token)
+    }
+
     /// Take cswap's account lock (10 s wait, [`Error::Lock`] when held).
     pub(crate) fn account_lock(&self) -> Result<crate::locking::FileLock> {
+        self.fault(Fault::AccountLock)?;
         crate::locking::FileLock::hold(&self.env, &self.lock_file, crate::locking::DEFAULT_TIMEOUT)
     }
 
@@ -238,6 +286,26 @@ pub(crate) enum Fault<'a> {
     },
     WriteJson {
         path: &'a std::path::Path,
+    },
+    /// Taking the account lock; an error is what the take returns.
+    AccountLock,
+    /// Taking a slot's consume lock; an error reads as the lock being held.
+    ConsumeLock {
+        account_num: &'a str,
+    },
+    /// The switcher's strict backup read, before it reads.
+    ReadAccountCredentialsEx {
+        account_num: &'a str,
+    },
+    /// The session-profile invalidation after a backup write.
+    PostBackupWrite {
+        account_num: &'a str,
+    },
+    /// Writing an unclaimed-stash entry.
+    WriteUnclaimed,
+    /// Removing an unclaimed-stash entry.
+    RemoveUnclaimed {
+        entry_id: &'a str,
     },
 }
 

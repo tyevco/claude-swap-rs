@@ -41,6 +41,10 @@ impl Switcher {
 
     /// The active credential with its read verdict.
     pub fn read_active_credentials(&self) -> ActiveCredentials {
+        #[cfg(test)]
+        if let Some(active) = self.hooks.active() {
+            return active;
+        }
         self.store.read_active_credentials()
     }
 
@@ -181,6 +185,7 @@ impl Switcher {
     /// (Claude Code manages it) but gets a stale marker, so the bootstrap runs
     /// once it is no longer live.
     pub fn post_backup_write(&self, account_num: &str, email: &str) -> Result<()> {
+        self.fault(Fault::PostBackupWrite { account_num })?;
         if !self.live_session_pids(account_num, email).is_empty() {
             if !mark_session_stale(&self.env, &self.session_dir(account_num, email)) {
                 log::error!(
@@ -219,6 +224,12 @@ impl Switcher {
         email: &str,
         cached: bool,
     ) -> (String, bool) {
+        if self
+            .fault(Fault::ReadAccountCredentialsEx { account_num })
+            .is_err()
+        {
+            return (String::new(), true);
+        }
         self.store
             .read_account_credentials_ex(account_num, email, cached)
     }
