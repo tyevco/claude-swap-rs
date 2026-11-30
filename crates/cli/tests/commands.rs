@@ -150,10 +150,10 @@ fn parse_json(text: &str) -> Value {
 #[test]
 fn unported_commands_fail_like_a_handled_error() {
     let h = Home::new();
-    let out = h.run(&["export", "/tmp/x"]);
+    let out = h.run(&["upgrade"]);
     assert_eq!(out.code, 1);
     assert!(out.out.is_empty());
-    assert_eq!(out.err, "Error: 'cswap export' is not ported yet\n");
+    assert_eq!(out.err, "Error: 'cswap upgrade' is not ported yet\n");
 
     // `auto --json` writes JSON Lines: one compact envelope line on stdout.
     let out = h.run(&["auto", "--once", "--json"]);
@@ -168,8 +168,7 @@ fn unported_commands_fail_like_a_handled_error() {
         &["run", "1"][..],
         &["tui"],
         &["watch"],
-        &["upgrade"],
-        &["import", "x"],
+        &["menubar"],
     ] {
         assert_eq!(h.run(args).code, 1, "{args:?}");
     }

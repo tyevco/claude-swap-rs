@@ -71,6 +71,7 @@ impl From<cswap_core::Error> for CommandError {
             E::Session(_) => "SessionError",
             E::Switch(_) => "SwitchError",
             E::SignIn(_) => "SignInError",
+            E::Transfer(_) => "TransferError",
             E::Io(_) => "OSError",
         };
         CommandError {

@@ -72,13 +72,13 @@ impl Run<'_> {
     }
 
     /// `ClaudeAccountSwitcher(debug=..., interactive=...)`: migrate a legacy
-    /// backup root, then set up logging, then run the storage migrations.
+    /// backup root and run the storage migrations (in `Switcher::new`), then
+    /// set up logging.
     fn switcher(&self, interactive: bool) -> Result<Switcher, CommandError> {
         let switcher = Switcher::new(self.ctx.env.clone(), self.console.clone(), interactive)?;
         if self.ctx.install_logger {
             crate::logging::install(&self.ctx.env, &switcher.backup_dir, self.debug);
         }
-        run_migrations(&switcher)?;
         Ok(switcher)
     }
 
@@ -119,9 +119,6 @@ impl Run<'_> {
         match self.command {
             Command::Auto(_)
             | Command::Run(_)
-            | Command::Export { .. }
-            | Command::Import { .. }
-            | Command::ImportUsage { .. }
             | Command::Tui
             | Command::Watch
             | Command::Menubar { .. }
@@ -130,6 +127,19 @@ impl Run<'_> {
             Command::Map { account, path } => self.map(account.as_deref(), path.as_deref()),
             Command::Unmap { path } => self.unmap(path.as_deref()),
             Command::Unclaimed { purge } => self.unclaimed(purge.as_deref()),
+            Command::Export {
+                path,
+                account,
+                full,
+            } => self.transfer(|sw| {
+                cswap_core::transfer::export_accounts(sw, path, account.as_deref(), *full)
+            }),
+            Command::Import { path, force } => self.transfer(|sw| {
+                cswap_core::transfer::import_accounts(sw, path, &mut std::io::stdin(), *force)
+            }),
+            Command::ImportUsage { path, hold } => self.transfer(|sw| {
+                cswap_core::transfer::import_usage(sw, path, &mut std::io::stdin(), *hold)
+            }),
             Command::Alias(setting) => self.alias(setting),
             Command::Threshold(setting) => self.threshold(setting),
             Command::Priority(setting) => self.priority(setting),
@@ -449,6 +459,17 @@ impl Run<'_> {
     /// bytes are unreadable until a keychain is unlocked or a mode is fixed,
     /// and one whose metadata was lost, which no pass can adopt. `--json`
     /// lists only bare ids, so this is where the slot and reason show.
+    /// `export`, `import`, `import-usage`: the transfer module prints its own
+    /// messages and reports refusals as errors.
+    fn transfer(&self, op: impl FnOnce(&Switcher) -> cswap_core::Result<()>) -> CmdResult {
+        let switcher = self.switcher(self.person_at_terminal())?;
+        if let Some(code) = self.refuse_root(&switcher) {
+            return Ok(code);
+        }
+        op(&switcher)?;
+        Ok(0)
+    }
+
     fn unclaimed(&self, purge: Option<&str>) -> CmdResult {
         let switcher = self.switcher(false)?;
         if let Some(code) = self.refuse_root(&switcher) {
@@ -675,13 +696,6 @@ impl Run<'_> {
         }
         Ok(())
     }
-}
-
-/// The storage migrations `ClaudeAccountSwitcher.__init__` runs after the
-/// logger is set up. The `migrations` module is not ported, so there is
-/// nothing to run yet; this is where it runs.
-fn run_migrations(_switcher: &Switcher) -> Result<(), CommandError> {
-    Ok(())
 }
 
 /// Python's `str(value or default)` for a JSON field.
