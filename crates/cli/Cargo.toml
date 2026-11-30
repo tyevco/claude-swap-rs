@@ -1,0 +1,11 @@
+[package]
+name = "cswap"
+description = "Multi-account switcher for Claude Code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cswap-core.workspace = true
+clap.workspace = true

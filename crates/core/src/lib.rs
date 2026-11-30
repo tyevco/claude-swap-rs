@@ -1,0 +1,14 @@
+//! Core of cswap: the account store, switching, usage and the auto-switch engine.
+//!
+//! Every function that touches the machine takes an [`Env`] instead of reading
+//! process state, so tests run against a sandboxed home, an in-memory Keychain
+//! and a fake clock without mutating globals. See `docs/architecture.md`.
+
+pub mod clock;
+pub mod env;
+pub mod error;
+pub mod keychain;
+pub mod paths;
+
+pub use env::{Env, NetworkPolicy, Platform};
+pub use error::{Error, Result};

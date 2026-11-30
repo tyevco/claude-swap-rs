@@ -1,0 +1,15 @@
+[package]
+name = "cswap-core"
+description = "Account store, switching and auto-switch engine behind cswap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
