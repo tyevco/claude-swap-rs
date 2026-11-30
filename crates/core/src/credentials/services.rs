@@ -123,7 +123,7 @@ fn posix_normpath(path: &str) -> String {
 
 /// `Path.resolve()` (non-strict): absolute, symlinks of the existing prefix
 /// resolved, the missing rest appended lexically.
-fn resolve_lenient(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn resolve_lenient(path: &Path) -> std::io::Result<PathBuf> {
     let abs = std::path::absolute(path)?;
     let mut folded = PathBuf::new();
     for c in abs.components() {
