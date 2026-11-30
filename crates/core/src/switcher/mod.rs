@@ -56,8 +56,9 @@
 //!
 //! ## Not ported here
 //!
-//! `__init__`'s `setup_logging` (the CLI's job) and `run_migrations` (the
-//! `migrations` module is not ported) are not run by [`Switcher::new`].
+//! `__init__`'s `setup_logging` is the CLI's job, not [`Switcher::new`]'s.
+//! [`Switcher::new`] runs [`crate::migrations::run_migrations`] last, as
+//! `__init__` does; [`Switcher::at`] does not.
 
 pub mod add;
 pub mod collect;
@@ -196,8 +197,9 @@ impl Switcher {
     /// Migrates a legacy `~/.claude-swap-backup` to the XDG path on
     /// Linux/WSL first, before anything writes to the new location (a no-op
     /// on macOS/Windows, where the two are the same). A genuine collision is
-    /// an error. Creates nothing else: directories appear on the first write
-    /// ([`Switcher::setup_directories`]).
+    /// an error. Then runs the pending one-time migrations
+    /// ([`crate::migrations::run_migrations`]). Creates nothing else:
+    /// directories appear on the first write ([`Switcher::setup_directories`]).
     pub fn new(env: Env, console: Console, interactive: bool) -> Result<Self> {
         let backup_dir = backup_root(&env);
         if migrate_legacy_backup_dir(&env, &backup_dir)? {
@@ -207,7 +209,11 @@ impl Switcher {
                 backup_dir.display()
             ));
         }
-        Ok(Self::at(env, console, interactive, backup_dir))
+        let sw = Self::at(env, console, interactive, backup_dir);
+        // Pending one-time data migrations (see [`crate::migrations`]): a
+        // no-op on a fresh install and once recorded, and never an error.
+        crate::migrations::run_migrations(&sw);
+        Ok(sw)
     }
 
     /// A switcher over an explicit backup root, with no migration.

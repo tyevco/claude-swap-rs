@@ -115,7 +115,7 @@ impl CredentialStore {
     /// decide a write reads fresh. Successes only are cached; the cache drops
     /// after every own write or delete of a backup item and whenever
     /// `sequence.json` changes.
-    pub(super) fn kc_read_backup(
+    pub(crate) fn kc_read_backup(
         &self,
         account_num: &str,
         email: &str,
@@ -176,7 +176,7 @@ impl CredentialStore {
     /// Write a backup to the Keychain only. The cache drops after the op,
     /// never before (a cached miss could otherwise store the old item), and
     /// also after a failure, which may still have changed the item.
-    pub(super) fn kc_write_backup(
+    pub(crate) fn kc_write_backup(
         &self,
         account_num: &str,
         email: &str,
@@ -195,7 +195,7 @@ impl CredentialStore {
         r
     }
 
-    pub(super) fn delete_backup_keychain_quiet(&self, account_num: &str, email: &str) {
+    pub(crate) fn delete_backup_keychain_quiet(&self, account_num: &str, email: &str) {
         if let Err(e) = self.kc_delete_backup(account_num, email) {
             log::warn!("Failed to delete credentials from Keychain: {e}");
         }

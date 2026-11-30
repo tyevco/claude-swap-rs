@@ -78,6 +78,10 @@ pub enum Error {
     #[error("{0}")]
     SignIn(String),
 
+    /// An export or import refused its input or destination (`TransferError`).
+    #[error("{0}")]
+    Transfer(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

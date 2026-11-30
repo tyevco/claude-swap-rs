@@ -13,6 +13,18 @@ use crate::Result;
 pub trait Keychain: Send + Sync {
     /// The stored value, or `None` when no item exists.
     fn get(&self, service: &str, account: &str) -> Result<Option<String>>;
+    /// [`Keychain::get`] that may wait up to `timeout` for an answer, for a
+    /// read a person may have to approve in a Keychain permission window.
+    /// Implementations without a bound simply read.
+    fn get_waiting(
+        &self,
+        service: &str,
+        account: &str,
+        timeout: std::time::Duration,
+    ) -> Result<Option<String>> {
+        let _ = timeout;
+        self.get(service, account)
+    }
     /// Whether an item exists, without decrypting it.
     fn exists(&self, service: &str, account: &str) -> bool;
     /// Create or replace an item.
