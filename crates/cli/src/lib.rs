@@ -29,6 +29,7 @@ pub mod commands;
 pub mod logging;
 pub mod parse;
 mod signals;
+mod upgrade;
 
 use std::ffi::OsStr;
 use std::io::{IsTerminal, Write};

@@ -7,8 +7,8 @@
 //! to run as root outside a container. Output text is the Python's line for
 //! line; the switcher prints its own.
 //!
-//! Not ported yet, and failing as a handled error: `tui`, `watch`, `menubar`,
-//! `upgrade`. `purge` on macOS does not yet remove the menu bar's LaunchAgent
+//! Not ported yet, and failing as a handled error: `tui`, `watch`, `menubar`.
+//! `upgrade` lives in [`crate::upgrade`]. `purge` on macOS does not yet remove the menu bar's LaunchAgent
 //! (`launch_agent` is not ported).
 
 use std::path::PathBuf;
@@ -117,9 +117,8 @@ impl Run<'_> {
     pub fn dispatch(&self) -> CmdResult {
         match self.command {
             Command::Auto(args) => self.auto(args),
-            Command::Tui | Command::Watch | Command::Menubar { .. } | Command::Upgrade => {
-                self.not_ported()
-            }
+            Command::Upgrade => crate::upgrade::run(self),
+            Command::Tui | Command::Watch | Command::Menubar { .. } => self.not_ported(),
             Command::Config { json, action } => self.config(*json, action),
             Command::Map { account, path } => self.map(account.as_deref(), path.as_deref()),
             Command::Unmap { path } => self.unmap(path.as_deref()),

@@ -148,14 +148,28 @@ fn parse_json(text: &str) -> Value {
 // main(): errors, JSON, the update hint
 
 #[test]
+fn upgrade_is_dispatched_and_never_leaves_the_sandbox() {
+    // The sandboxed Env refuses GitHub before a byte is sent; nothing is written.
+    let h = Home::new();
+    let exe = h.home().join("cswap");
+    std::fs::write(&exe, b"old").unwrap();
+    for verb in ["upgrade", "update"] {
+        let out = h.run_with(&[verb], |ctx| ctx.exe = Some(exe.clone()));
+        assert_eq!(out.code, 1, "{verb}");
+        assert!(!out.err.contains("not ported"), "{}", out.err);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    }
+}
+
+#[test]
 fn unported_commands_fail_like_a_handled_error() {
     let h = Home::new();
-    let out = h.run(&["upgrade"]);
+    let out = h.run(&["tui"]);
     assert_eq!(out.code, 1);
     assert!(out.out.is_empty());
-    assert_eq!(out.err, "Error: 'cswap upgrade' is not ported yet\n");
+    assert_eq!(out.err, "Error: 'cswap tui' is not ported yet\n");
 
-    for args in [&["run", "1"][..], &["tui"], &["watch"], &["menubar"]] {
+    for args in [&["run", "1"][..], &["watch"], &["menubar"]] {
         assert_eq!(h.run(args).code, 1, "{args:?}");
     }
 }

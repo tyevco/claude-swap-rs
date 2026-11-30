@@ -10,6 +10,13 @@ Keychain items and `--json` output), so both can run side by side during the mov
 **Status: under construction.** Nothing user-facing works yet; see
 [docs/architecture.md](docs/architecture.md) for what is ported.
 
+## Install
+
+Download the archive for your platform from
+[Releases](https://github.com/tyevco/claude-swap-rs/releases) (checksums in `SHA256SUMS`)
+and put `cswap` (and its `claude-swap` alias) on your `PATH`; `cswap upgrade` updates it in
+place, or runs `brew upgrade` for a Homebrew install.
+
 ```sh
 cargo test --all
 ```

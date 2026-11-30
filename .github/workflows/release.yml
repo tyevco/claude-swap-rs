@@ -1,0 +1,183 @@
+# Builds cswap for every supported target when a `v*` tag is pushed and
+# publishes a GitHub release.
+#
+# Assets, per target:
+#   cswap-<version>-<target>.tar.gz (.zip on Windows): `cswap` and its
+#     `claude-swap` alias, README and LICENSE. Homebrew installs from these.
+#   cswap-<target> (.exe on Windows): the bare binary `cswap upgrade` downloads.
+#   SHA256SUMS: `sha256sum` lines for every asset above; `cswap upgrade`
+#     refuses a binary that does not match its line.
+#
+# Linux builds are static musl binaries: one file runs on any distribution
+# and glibc version, and the TLS stack is rustls, so there is no OpenSSL to
+# link. Each target builds on a native runner except x86_64 macOS, which is
+# cross-compiled on Apple silicon (Xcode ships both SDKs).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_LTO: "true"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+  CARGO_PROFILE_RELEASE_STRIP: "true"
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: The tag names the workspace version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          if [ "$version" != "$crate" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match workspace version $crate"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check-version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: cargo build --release --locked -p cswap --bins --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          ext=""
+          case "$TARGET" in *windows*) ext=".exe" ;; esac
+          out="target/$TARGET/release"
+          dist="cswap-$VERSION-$TARGET"
+          mkdir -p "staging/$dist" assets
+          cp "$out/cswap$ext" "$out/claude-swap$ext" README.md LICENSE "staging/$dist/"
+          if [ -n "$ext" ]; then
+            (cd staging && 7z a -tzip "../assets/$dist.zip" "$dist" >/dev/null)
+          else
+            tar -C staging -czf "assets/$dist.tar.gz" "$dist"
+          fi
+          cp "$out/cswap$ext" "assets/cswap-$TARGET$ext"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.target }}
+          path: assets/*
+          if-no-files-found: error
+
+  # TODO(tray): a `tray` job that bundles the Tauri tray app (apps/tray) per
+  # platform (tauri-apps/tauri-action) and attaches its installers to the
+  # release, with `release` depending on it. Its owner wires this up.
+
+  release:
+    needs: [check-version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        working-directory: assets
+        run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Create the release
+        shell: bash
+        run: |
+          flags=()
+          # A tag with a pre-release suffix (v0.2.0-beta.1) is marked as one,
+          # so GitHub's "latest release", which cswap upgrade reads, skips it.
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" assets/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "claude-swap $VERSION" "${flags[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sums
+          path: assets/SHA256SUMS
+
+  # Publishes packaging/homebrew/claude-swap.rb, filled in with this release's
+  # version and checksums, to a tap repository. Off until a tap exists. To turn
+  # it on: create `tyevco/homebrew-tap` with a `Formula/` directory, add a
+  # repository variable HOMEBREW_TAP=tyevco/homebrew-tap, and a secret
+  # HOMEBREW_TAP_TOKEN (a fine-grained token with contents: write on the tap).
+  # Users then run `brew install tyevco/tap/claude-swap`.
+  homebrew:
+    needs: [check-version, release]
+    if: vars.HOMEBREW_TAP != '' && !contains(needs.check-version.outputs.version, '-')
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sums
+      - name: Fill in the formula
+        shell: bash
+        run: |
+          sum() {
+            awk -v f="cswap-$VERSION-$1.tar.gz" '$2 == f { print $1 }' SHA256SUMS
+          }
+          sed -e "s/@VERSION@/$VERSION/g" \
+              -e "s/@SHA256_AARCH64_APPLE_DARWIN@/$(sum aarch64-apple-darwin)/" \
+              -e "s/@SHA256_X86_64_APPLE_DARWIN@/$(sum x86_64-apple-darwin)/" \
+              -e "s/@SHA256_AARCH64_UNKNOWN_LINUX_MUSL@/$(sum aarch64-unknown-linux-musl)/" \
+              -e "s/@SHA256_X86_64_UNKNOWN_LINUX_MUSL@/$(sum x86_64-unknown-linux-musl)/" \
+              packaging/homebrew/claude-swap.rb > claude-swap.rb
+          if grep -q '@[A-Z0-9_]*@' claude-swap.rb; then
+            echo "::error::unfilled placeholder in the formula"; exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.HOMEBREW_TAP }}
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Push the formula
+        shell: bash
+        run: |
+          mkdir -p tap/Formula
+          cp claude-swap.rb tap/Formula/claude-swap.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/claude-swap.rb
+          git commit -m "claude-swap $VERSION"
+          git push
