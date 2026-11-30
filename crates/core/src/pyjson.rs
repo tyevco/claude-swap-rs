@@ -12,6 +12,10 @@
 //! surrogate pairs above the BMP), as `ensure_ascii=True` does. Key order is
 //! the map's (serde_json's `preserve_order`), as a Python dict keeps it.
 //! Floats are written as Python's `repr` writes them ([`float_repr`]).
+//!
+//! Also here, for messages and values that must read as Python's do:
+//! [`format_g`] (`f"{x:g}"`), [`round_ndigits`] (`round(x, n)`) and [`repr`]
+//! (`repr()` of a JSON value).
 
 use std::io::{self, Write};
 
@@ -79,6 +83,98 @@ pub fn float_repr(f: f64) -> String {
         let esign = if exp < 0 { '-' } else { '+' };
         format!("{sign}{}{rest}e{esign}{:02}", &digits[..1], exp.abs())
     }
+}
+
+/// `f"{x:g}"`: six significant digits, fixed notation for decimal exponents
+/// -4..6 and scientific otherwise, trailing zeros removed.
+pub fn format_g(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    let strip = |s: &str| -> String {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            s.to_owned()
+        }
+    };
+    let sci = format!("{x:.5e}");
+    let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
+    let exp: i32 = exp.parse().expect("integer exponent");
+    if (-4..6).contains(&exp) {
+        strip(&format!("{x:.*}", (5 - exp) as usize))
+    } else {
+        let esign = if exp < 0 { '-' } else { '+' };
+        format!("{}e{esign}{:02}", strip(mantissa), exp.abs())
+    }
+}
+
+/// `round(x, ndigits)`: the nearest value with `ndigits` decimals, ties
+/// (on the exact binary value) to even, as Python rounds.
+pub fn round_ndigits(x: f64, ndigits: usize) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    format!("{x:.ndigits$}").parse().unwrap_or(x)
+}
+
+/// Python's `repr()` of the value a JSON document decodes to: `None`,
+/// `True`, `'text'`, `[1, 2.0]`, `{'k': 'v'}`.
+pub fn repr(value: &Value) -> String {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::Number(n) if n.is_f64() => float_repr(n.as_f64().unwrap_or(f64::NAN)),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => str_repr(s),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(repr).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Object(map) => {
+            let parts: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{}: {}", str_repr(k), repr(v)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
+    }
+}
+
+/// `repr(str)`: single quotes unless the text holds one and no double quote.
+pub fn str_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
 }
 
 struct Compact;
@@ -211,5 +307,50 @@ mod tests {
         ] {
             assert_eq!(float_repr(f), s, "{f}");
         }
+    }
+
+    #[test]
+    fn format_g_matches_python() {
+        // python3 -c 'print([f"{x:g}" for x in ...])'
+        for (f, s) in [
+            (40.0, "40"),
+            (99.9, "99.9"),
+            (99.91, "99.91"),
+            (1000.0, "1000"),
+            (-85.0, "-85"),
+            (0.0, "0"),
+            (123456.0, "123456"),
+            (1234567.0, "1.23457e+06"),
+            (0.0001, "0.0001"),
+            (0.00001, "1e-05"),
+            (f64::INFINITY, "inf"),
+            (f64::NAN, "nan"),
+        ] {
+            assert_eq!(format_g(f), s, "{f}");
+        }
+    }
+
+    #[test]
+    fn round_ndigits_matches_python() {
+        // round(0.25, 1) == 0.2 (a true tie, to even); 0.35 is 0.34999...
+        for (x, n, want) in [
+            (0.25, 1, 0.2),
+            (0.35, 1, 0.3),
+            (0.05, 1, 0.1),
+            (14.25, 1, 14.2),
+            (2.675, 2, 2.67),
+            (4000.0, 1, 4000.0),
+            (14.285714285714286, 1, 14.3),
+        ] {
+            assert_eq!(round_ndigits(x, n), want, "round({x}, {n})");
+        }
+    }
+
+    #[test]
+    fn repr_matches_python() {
+        let v = json!([null, true, 1, 2.5, "a'b", "x", {"k": []}]);
+        assert_eq!(repr(&v), r#"[None, True, 1, 2.5, "a'b", 'x', {'k': []}]"#);
+        assert_eq!(str_repr("a\nb\\"), r"'a\nb\\'");
+        assert_eq!(str_repr("both'\""), r#"'both\'"'"#);
     }
 }

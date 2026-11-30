@@ -1676,12 +1676,18 @@ fn the_active_account_is_never_refreshed() {
 
 #[test]
 fn a_persist_failure_logs_a_warning_with_the_recovery_hint() {
-    let t = setup();
+    let _t = setup();
     testlog::capture();
     let boom = |_: &str, _: &str, _: &str| -> crate::Result<()> {
         Err(crate::Error::Lock("disk exploded".into()))
     };
-    persist(&t.env, Some(&boom), "1", "test@example.com", "{}");
+    persist(
+        &crate::printer::Printer::default(),
+        Some(&boom),
+        "1",
+        "test@example.com",
+        "{}",
+    );
     let [msg] = warnings().try_into().unwrap();
     assert!(msg.contains("failed to persist"));
     assert!(msg.contains("cswap --add-account"));
