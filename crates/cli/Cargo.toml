@@ -10,3 +10,11 @@ rust-version.workspace = true
 cswap-core.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

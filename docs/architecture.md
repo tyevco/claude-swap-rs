@@ -13,7 +13,7 @@ auto-switch) that this codebase reproduces.
 | Crate | Holds |
 |---|---|
 | `crates/core` (`cswap-core`) | Everything with account logic. Synchronous; no async runtime. |
-| `crates/cli` (`cswap`) | Argument parsing (`parse`, ports `cli.py`'s parsers; commands not yet ported) and rendering. Binaries `cswap` and `claude-swap`. |
+| `crates/cli` (`cswap`) | Ports `cli.py` and `logging_config.py`: argument parsing (`parse`), command behaviour and `main()`'s process setup (`commands`, `lib`; `auto`, `run`, `export`, `import`, `import-usage`, `tui`, `watch`, `menubar` and `upgrade` not yet ported), the rotating log file (`logging`). Binaries `cswap` and `claude-swap`. |
 | `apps/tray` | Tauri tray app and dashboard (not started). Thin commands over `cswap-core`. |
 
 ## Modules of `cswap-core`
