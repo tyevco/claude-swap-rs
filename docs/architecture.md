@@ -29,10 +29,13 @@ auto-switch) that this codebase reproduces.
 | `macos_keychain` | `macos_keychain.py` | `SecurityKeychain`: the `Keychain` trait over `/usr/bin/security` |
 | `spawn` | `spawn.py` | Helper processes with a timeout |
 | `paths` | `paths.py` | Claude Code's config and credential paths, the backup root, legacy migration |
+| `process_detection` | `process_detection.py` | Running Claude Code sessions and IDE instances; pid liveness and pid-reuse checks |
+| `pace` | `pace.py` | Weekly usage pace: ahead-of-pace marker, exhaustion projection |
+| `settings` | `settings.py` | `settings.json` / `settings.local.json`: specs, forgiving loads, strict `config set` |
 
 Not yet ported: `credentials`,
-`process_detection`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
-`pace`, `snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `settings`,
+`oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
+`snapshot_source`, `models`, `switcher`, `printer`, `json_output`,
 `autoswitch`, `signin`, `session`, `mappings`, `transfer`, `migrations`, `update_check`.
 
 ## Rules that hold everywhere
