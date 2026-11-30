@@ -20,15 +20,26 @@
 //! | [`identity`] | `_live_identity_matches`, `_is_default_login_from_another_profile`, `_resolved_matches_slot_identity`, `_lineage_key` |
 //! | [`guards`] | the capture guards: `_reject_identity_drift_since_verify`, `_reject_credential_drift_since_verify`, `_reject_foreign_credential_capture`, `_reject_live_api_key_capture`, `_reject_cross_kind_collision` |
 //! | [`slots`] | renumbering: `swap_accounts`, `_read_backup_or_abort`, `_swap_accounts_locked`, `_delete_config_backup`, `_discard_staging`, `_stage_overlap_material`, `_swap_session_dirs`, `_rollback_swap`, `move_account`, `_relocate_locked` |
-//! | [`usage`] | usage and plan glue: `usage_entries_by_account`, `_subscription_store`, `_stored_subscription_plans`, `_plans_for_pass`, `refresh_subscription_plans`, `_collect_subscription_plans`, `accounts_snapshot`, `usage_fetch_stamps`, `usage_by_account` (stub), `set/clear_poll_policy_inputs`, `_poll_policy_inputs`, `_usage_settings`, `_probe_options` |
+//! | [`usage`] | usage and plan glue: `usage_entries_by_account`, `_subscription_store`, `_stored_subscription_plans`, `_plans_for_pass`, `refresh_subscription_plans`, `_collect_subscription_plans`, `accounts_snapshot`, `usage_fetch_stamps`, `set/clear_poll_policy_inputs`, `_poll_policy_inputs`, `_usage_settings`, `_probe_options` |
+//! | [`add`] | `add_account`, `add_account_from_token`, `remove_account` |
+//! | [`login`] | `login_account`, `_store_sign_in`, `_OTHER_ACCOUNT_HINT`; `_activate_stored_login` is declared here as a stub (slice 4) |
+//! | [`refresh`] | `_fetch_active_usage`, `_resync_rotated_backup`, the `_provenance_warned` / `_probe_verdicts` state |
+//! | [`collect`] | the usage collector: `_build_accounts_info`, `_static_usage_sentinel`, `_fetch_account_usage`, `_read_only_fetch`, `_run_usage_fetches`, `_collect_usage_entries`, `_active_login_replaced`, `_save_active_login`, `_slot_token_dead`, `_entry_token_dead`, `_plans_after_fetch`, `_replan_new_active`, `_usage_by_account` |
+//! | [`select`] | `_warn_inert_models`, `_select_best_switchable` (with fallback accounts), `_duplicate_account_warnings`, `_lockstep_usage_warnings`, `_build_list_payload` |
 //! | [`policy`] | per-account policy: `switchable_account_numbers`, `_disabled_from_data`, `USER_ACCOUNT_SETTINGS`, `_carried_settings`, `_policy_from_data`, `account_policies`, `is_account_disabled`, `disabled_account_numbers`, `_resolve_for_policy_write`, `set_account_threshold`, `set_account_priority`, `set_account_disabled`, `account_kind_for`, and the fallback account (below) |
 //!
-//! Slices 1 and 2 cover `switcher.py` up to `add_account` (line ~4,228);
+//! Slices 1 to 3 cover `switcher.py` up to `list_accounts` (line ~6,859);
 //! some later-defined methods (roster lookups, the session-profile lifecycle)
 //! came early with slice 1. Later slices must not port any of these again.
-//! The network calls go through `post_refresh` and
-//! `fetch_oauth_profile` (the `oauth` field's [`OAuthClient`]),
-//! which the test suite replaces.
+//! Every network call goes through `post_refresh` / `post_refresh_with`,
+//! `fetch_oauth_profile`, `try_fetch_usage` (the `oauth` field's
+//! [`OAuthClient`]) or `run_signin`, which the test suite replaces. None runs
+//! under the store's lock; the active account's refresh POST is the one
+//! request made under a lock (cswap's account lock and Claude Code's
+//! credential locks, as Claude Code itself does; see [`refresh`]).
+//!
+//! Prompts (`input()`, `getpass`) read the [`Console`]'s input; end of input
+//! at a confirmation reads as "no".
 //!
 //! ## Fallback accounts
 //!
@@ -37,29 +48,26 @@
 //! [`Switcher::USER_ACCOUNT_SETTINGS`] so it survives a re-login.
 //! [`Switcher::primary_switchable_account_numbers`] is the rotation without
 //! fallback accounts; a disabled fallback account is simply disabled.
+//! [`Switcher::select_best_switchable`] ranks the primaries first and falls
+//! back to the fallback accounts only when no primary helps (see its doc);
+//! `switch`'s rotation (slice 4) is still to learn the same.
 //!
 //! ## Not yet ported (later slices)
 //!
-//! Each name below is either absent or declared with a body that returns
-//! [`Error::Switch`]`("not yet ported: <name>")`:
-//!
-//! - Declared as stubs in [`usage`]: `_build_accounts_info`,
-//!   `_collect_usage_entries` and `_usage_by_account` (behind
-//!   `usage_by_account`). `usage_entries_by_account`,
-//!   `refresh_subscription_plans` and `accounts_snapshot` are ported but
-//!   return that error until `_build_accounts_info` lands.
-//! - Absent: `add_account` (line ~4,228) and everything after it in
-//!   `switcher.py`: `add_account_from_token`, `login_account`,
-//!   `remove_account`, `purge`, `switch`, `switch_to`, `_perform_switch`,
-//!   `list_accounts`, `status`, `_select_best_switchable`,
-//!   `_fetch_active_usage`, `_fetch_account_usage`, `_plans_after_fetch`,
-//!   and the rest of the usage collector.
-//! - `__init__` state only the usage collector reads: `_provenance_warned`
-//!   and `_probe_verdicts` (keyed by [`identity::LineageKey`]). They arrive
-//!   with `_fetch_active_usage`.
+//! - Absent: `list_accounts` (line ~6,859) and everything after it in
+//!   `switcher.py`: `status`, `_first_run_setup`, `switch`, `switch_to`,
+//!   `purge`, `_classify_outgoing_credential`, `_rescue_foreign_successor`,
+//!   `_perform_switch`, `SwitchTransaction.rollback`.
+//! - Declared as a stub returning [`Error::Switch`]`("not yet ported:
+//!   _activate_stored_login")`: [`Switcher::activate_stored_login`] in
+//!   [`login`]. Until it lands, `login` renewing the live account's login
+//!   updates the slot and then fails with the "run `cswap switch N --force`"
+//!   error.
 //! - `__init__`'s `setup_logging` (the CLI's job) and `run_migrations` (the
 //!   `migrations` module is not ported) are not run by [`Switcher::new`].
 
+pub mod add;
+pub mod collect;
 pub mod console;
 pub mod credentials_io;
 pub mod files;
@@ -67,8 +75,11 @@ pub mod format;
 pub mod grant;
 pub mod guards;
 pub mod identity;
+pub mod login;
 pub mod policy;
+pub mod refresh;
 pub mod roster;
+pub mod select;
 pub mod sessions;
 pub mod slots;
 pub mod unclaimed;
@@ -80,10 +91,11 @@ pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread::ThreadId;
+use std::time::Duration;
 
 use crate::credentials::{ActiveCredentials, BackupLayout, CredentialStore};
 use crate::oauth::OAuthClient;
@@ -155,6 +167,17 @@ pub struct Switcher {
     pub(crate) oauth: OAuthClient,
     /// The active read's verdict, per thread (see [`verdict`]).
     active_verdicts: Mutex<HashMap<ThreadId, ActiveCredentials>>,
+    /// `(slot, email, condition)` provenance warnings already logged, so a
+    /// persistent condition warns once rather than every collect pass.
+    pub(crate) provenance_warned: Mutex<HashSet<(String, String, String)>>,
+    /// Definitive ownership verdicts per credential lineage (see
+    /// [`Switcher::lineage_key`]): `true` when the profile endpoint affirmed
+    /// the slot's account or this process's own refresh POST produced the
+    /// lineage, `false` when it named another account.
+    pub(crate) probe_verdicts: Mutex<HashMap<identity::LineageKey, bool>>,
+    /// The gap between successive usage-request launches in one collect pass
+    /// ([`FETCH_STAGGER_S`]; zero in tests).
+    pub(crate) fetch_stagger: Duration,
     #[cfg(test)]
     pub(crate) faults: testkit::FaultHook,
     #[cfg(test)]
@@ -209,6 +232,9 @@ impl Switcher {
             usage_settings_cache: Mutex::new(None),
             oauth,
             active_verdicts: Mutex::new(HashMap::new()),
+            provenance_warned: Mutex::new(HashSet::new()),
+            probe_verdicts: Mutex::new(HashMap::new()),
+            fetch_stagger: Duration::from_secs_f64(FETCH_STAGGER_S),
             #[cfg(test)]
             faults: testkit::FaultHook::default(),
             #[cfg(test)]
@@ -234,12 +260,21 @@ impl Switcher {
     /// POST a refresh grant (the token endpoint, bounded by
     /// [`crate::oauth::REFRESH_TIMEOUT`]).
     pub(crate) fn post_refresh(&self, credentials: &str) -> crate::oauth::RefreshOutcome {
+        self.post_refresh_with(credentials, crate::oauth::REFRESH_TIMEOUT)
+    }
+
+    /// [`Switcher::post_refresh`] bounded by `timeout`.
+    pub(crate) fn post_refresh_with(
+        &self,
+        credentials: &str,
+        timeout: Duration,
+    ) -> crate::oauth::RefreshOutcome {
         #[cfg(test)]
         if let Some(hook) = self.hooks.refresh() {
             return hook(credentials);
         }
         self.oauth
-            .try_refresh_oauth_credentials(credentials, crate::oauth::REFRESH_TIMEOUT)
+            .try_refresh_oauth_credentials(credentials, timeout)
     }
 
     /// Resolve an access token to its account identity (advisory: `None`
@@ -250,6 +285,42 @@ impl Switcher {
             return hook(access_token);
         }
         self.oauth.fetch_oauth_profile(access_token)
+    }
+
+    /// One usage request for an account (the usage endpoint, or the header
+    /// probe for a setup-token account), with the usage-setting options of
+    /// [`Switcher::probe_options`]. With `call.via_gate` an idle account's
+    /// refresh goes through [`Switcher::consume_backup_grant`].
+    pub(crate) fn try_fetch_usage(&self, call: &UsageCall<'_>) -> crate::oauth::UsageOutcome {
+        #[cfg(test)]
+        if let Some(hook) = self.hooks.usage() {
+            return hook(self, call);
+        }
+        let gate = |n: &str, e: &str, snapshot: &str| self.consume_backup_grant(n, e, snapshot);
+        let mut opts = self.probe_options(call.last_usage);
+        if call.via_gate {
+            opts.refresh_via = Some(&gate);
+        }
+        self.oauth.try_fetch_usage_for_account(
+            call.account_num,
+            call.email,
+            call.credentials,
+            call.is_active,
+            opts,
+        )
+    }
+
+    /// Run a sign-in through Claude Code in a scratch profile (see
+    /// [`crate::signin::run`]).
+    pub(crate) fn run_signin(
+        &self,
+        opts: &crate::signin::SignInOptions,
+    ) -> Result<Option<crate::signin::SignIn>> {
+        #[cfg(test)]
+        if let Some(hook) = self.hooks.signin() {
+            return hook(opts);
+        }
+        crate::signin::run(&self.env, &self.backup_dir, opts)
     }
 
     /// Take cswap's account lock (10 s wait, [`Error::Lock`] when held).
@@ -269,6 +340,20 @@ impl Switcher {
     pub(crate) fn fault(&self, _at: Fault<'_>) -> Result<()> {
         Ok(())
     }
+}
+
+/// One usage request, as [`Switcher::try_fetch_usage`] sends it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UsageCall<'a> {
+    pub account_num: &'a str,
+    pub email: &'a str,
+    pub credentials: &'a str,
+    /// Never refresh: the credential is the live login's or a live session's.
+    pub is_active: bool,
+    /// The account's stored reading (see [`Switcher::probe_options`]).
+    pub last_usage: Option<&'a serde_json::Value>,
+    /// Refresh an idle account through the consume gate.
+    pub via_gate: bool,
 }
 
 /// Points where the test suite injects failures (Python's suite monkeypatches

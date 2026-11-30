@@ -19,6 +19,9 @@
 //! | `patch("claude_swap.oauth.try_refresh_oauth_credentials", …)` | [`Harness::on_refresh`] / [`Harness::refresh_returns`] (another switcher: `sw.hooks.set_refresh`) |
 //! | `patch("claude_swap.oauth.fetch_oauth_profile", …)` | [`Harness::on_profile`] |
 //! | `patch.object(s, "_read_active_credentials", …)` | [`Harness::active_reads`] |
+//! | `patch("claude_swap.oauth.try_fetch_usage_for_account", …)` | [`Harness::on_usage`] / [`Harness::usage_returns`] |
+//! | `patch("claude_swap.signin.run", …)` | [`Harness::on_signin`] |
+//! | `monkeypatch.setattr("builtins.input", …)` | [`Harness::input`] |
 //! | a patched `FileLock` (held, failing) | [`Fault::ConsumeLock`] (an error reads as held), [`Fault::AccountLock`] |
 
 // Later slices' tests use the parts this slice's do not.
@@ -31,13 +34,14 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
-use super::console::{Captured, Console};
-use super::{Fault, Switcher};
+use super::console::{Captured, Console, ScriptedInput};
+use super::{Fault, Switcher, UsageCall};
 use crate::credentials::ActiveCredentials;
 use crate::keychain::{Keychain, MemoryKeychain};
-use crate::oauth::{Identity, RefreshOutcome};
+use crate::oauth::{Identity, RefreshOutcome, UsageOutcome};
 use crate::paths::backup_root;
 use crate::printer::Printer;
+use crate::signin::{SignIn, SignInOptions};
 use crate::{Env, Error, Platform, Result, oauth, pyjson};
 
 type FaultFn = Box<dyn FnMut(Fault<'_>) -> Result<()> + Send>;
@@ -67,6 +71,8 @@ impl FaultHook {
 
 pub(crate) type RefreshFn = Arc<dyn Fn(&str) -> RefreshOutcome + Send + Sync>;
 pub(crate) type ProfileFn = Arc<dyn Fn(&str) -> Option<Identity> + Send + Sync>;
+pub(crate) type UsageFn = Arc<dyn Fn(&Switcher, &UsageCall<'_>) -> UsageOutcome + Send + Sync>;
+pub(crate) type SignInFn = Arc<dyn Fn(&SignInOptions) -> Result<Option<SignIn>> + Send + Sync>;
 
 /// Stand-ins for the network and the live store (Python's suite patches
 /// `oauth.try_refresh_oauth_credentials`, `oauth.fetch_oauth_profile` and
@@ -77,6 +83,8 @@ pub(crate) struct Hooks {
     refresh: Mutex<Option<RefreshFn>>,
     profile: Mutex<Option<ProfileFn>>,
     active: Mutex<Option<ActiveCredentials>>,
+    usage: Mutex<Option<UsageFn>>,
+    signin: Mutex<Option<SignInFn>>,
 }
 
 impl Hooks {
@@ -90,6 +98,22 @@ impl Hooks {
 
     pub(crate) fn active(&self) -> Option<ActiveCredentials> {
         self.active.lock().unwrap().clone()
+    }
+
+    pub(crate) fn usage(&self) -> Option<UsageFn> {
+        self.usage.lock().unwrap().clone()
+    }
+
+    pub(crate) fn signin(&self) -> Option<SignInFn> {
+        self.signin.lock().unwrap().clone()
+    }
+
+    pub(crate) fn set_usage(&self, f: UsageFn) {
+        *self.usage.lock().unwrap() = Some(f);
+    }
+
+    pub(crate) fn set_signin(&self, f: SignInFn) {
+        *self.signin.lock().unwrap() = Some(f);
     }
 
     pub(crate) fn set_refresh(&self, f: RefreshFn) {
@@ -228,7 +252,8 @@ impl Harness {
         let home = env.home.clone();
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         let (console, out, err) = Console::captured(Printer::default());
-        let sw = Switcher::at(env.clone(), console.clone(), false, backup_root(&env));
+        let mut sw = Switcher::at(env.clone(), console.clone(), false, backup_root(&env));
+        sw.fetch_stagger = std::time::Duration::ZERO;
         Harness {
             tmp,
             env,
@@ -244,12 +269,56 @@ impl Harness {
     /// Another switcher on the same home and console (Python constructing a
     /// second `ClaudeAccountSwitcher()`).
     pub(crate) fn switcher(&self) -> Switcher {
-        Switcher::at(
+        let mut sw = Switcher::at(
             self.env.clone(),
             self.console.clone(),
             false,
             backup_root(&self.env),
-        )
+        );
+        sw.fetch_stagger = std::time::Duration::ZERO;
+        sw
+    }
+
+    /// The lines the next prompts read (`monkeypatch.setattr("builtins.input", …)`).
+    pub(crate) fn input(&self) -> ScriptedInput {
+        self.console.scripted_input()
+    }
+
+    /// Answer every usage request with `f` (Python patches
+    /// `oauth.try_fetch_usage_for_account`). It gets the switcher, so an
+    /// idle account's refresh can go through `sw.consume_backup_grant`.
+    pub(crate) fn on_usage(
+        &self,
+        f: impl Fn(&Switcher, &UsageCall<'_>) -> UsageOutcome + Send + Sync + 'static,
+    ) {
+        self.sw.hooks.set_usage(Arc::new(f));
+    }
+
+    /// Answer every usage request with `outcome`; returns the requests made,
+    /// as `(account_num, credentials, is_active)`, in order.
+    pub(crate) fn usage_returns(
+        &self,
+        outcome: UsageOutcome,
+    ) -> Arc<Mutex<Vec<(String, String, bool)>>> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        self.on_usage(move |_, call| {
+            seen.lock().unwrap().push((
+                call.account_num.to_owned(),
+                call.credentials.to_owned(),
+                call.is_active,
+            ));
+            outcome.clone()
+        });
+        calls
+    }
+
+    /// Answer every sign-in with `f` (Python patches `signin.run`).
+    pub(crate) fn on_signin(
+        &self,
+        f: impl Fn(&SignInOptions) -> Result<Option<SignIn>> + Send + Sync + 'static,
+    ) {
+        self.sw.hooks.set_signin(Arc::new(f));
     }
 
     /// What was printed to stdout since the last call.

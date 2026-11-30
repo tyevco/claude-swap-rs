@@ -730,18 +730,15 @@ fn usage_fetch_stamps_read_the_store_without_fetching() {
 fn later_slice_methods_say_so() {
     let h = Harness::new();
     h.write_sequence(&sample_sequence_data());
-    for err in [
-        h.sw.build_accounts_info().unwrap_err(),
-        h.sw.usage_entries_by_account(None, false).unwrap_err(),
-        h.sw.accounts_snapshot(None).unwrap_err(),
-        h.sw.usage_by_account().unwrap_err(),
-        h.sw.refresh_subscription_plans().unwrap_err(),
-    ] {
-        assert!(
-            matches!(&err, Error::Switch(m) if m.starts_with("not yet ported: _")),
-            "{err}"
-        );
-    }
+    let data = h.seq();
+    let identity = ("account1@example.com".to_owned(), String::new());
+    let err =
+        h.sw.activate_stored_login(&data, "1", &identity, &mut Vec::new())
+            .unwrap_err();
+    assert!(
+        matches!(&err, Error::Switch(m) if m.starts_with("not yet ported: _")),
+        "{err}"
+    );
 }
 
 #[test]
