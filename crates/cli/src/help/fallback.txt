@@ -1,0 +1,12 @@
+usage: cswap fallback [-h] [--unset] [--debug] [NUM|EMAIL|ALIAS]
+
+Mark an account as a fallback, clear the mark, or list fallback accounts. With
+no arguments, lists them.
+
+positional arguments:
+  NUM|EMAIL|ALIAS
+
+options:
+  -h, --help       show this help message and exit
+  --unset          Clear the account's fallback mark
+  --debug

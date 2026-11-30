@@ -1,0 +1,21 @@
+usage: cswap threshold [-h] [--unset] [--debug] [NUM|EMAIL] [PCT]
+
+Set, remove, or list a per-account switch-away threshold. The per-account value replaces autoswitch.threshold for that account only, so one shared account can reserve headroom without capping the whole fleet.
+
+positional arguments:
+  NUM|EMAIL   Account to set (number, email, or alias). Omit to list.
+  PCT         Percent used at which to switch away (40-99.9).
+
+options:
+  -h, --help  show this help message and exit
+  --unset     Remove the account's override
+  --debug     Enable debug logging
+
+Examples:
+  cswap threshold 2 85
+  cswap threshold user@example.com 99.9
+  cswap threshold 2 --unset           # back to the global default
+  cswap threshold                     # list the global default and overrides
+
+Valid range: 40-99.9 (percent used).
+        

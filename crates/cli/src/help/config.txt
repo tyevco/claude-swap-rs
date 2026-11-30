@@ -1,0 +1,45 @@
+usage: cswap config [-h] [--json] [--debug] {list,get,set,unset,path} ...
+
+Read and edit claude-swap settings (settings.json in the backup root).
+
+positional arguments:
+  {list,get,set,unset,path}
+    list                Show all effective settings (the default)
+    get                 Print one setting's effective value
+    set                 Validate and persist one setting
+    unset               Remove one setting (revert to the default)
+    path                Print the file `set` writes (settings.json, or
+                        settings.local.json once it exists)
+
+options:
+  -h, --help            show this help message and exit
+  --json                Emit machine-readable JSON to stdout (with list or
+                        get)
+  --debug               Enable debug logging
+
+Keys:
+  autoswitch.threshold              Switch when the 5h window (or any window, if no weekly line) reaches this pct (default 90)
+  autoswitch.weeklyThreshold        Switch line for the 7d and per-model windows (unset: threshold) (default (none))
+  autoswitch.intervalSeconds        Poll interval for the cswap auto loop, in seconds (default 60)
+  autoswitch.cooldownSeconds        Minimum seconds between proactive switches (default 300)
+  autoswitch.hysteresisPct          A target must beat the active account by this many pct of headroom (default 10)
+  autoswitch.strategy               How auto-switch picks the target account (default best)
+  autoswitch.includeApiKeyAccounts  Allow rotating onto managed API-key accounts (bill per token) (default false)
+  autoswitch.unhealthyTicks         Consecutive failed polls before an account is unhealthy (default 3)
+  autoswitch.model                  Also switch on these models' weekly limits (e.g. Fable, Fable,Opus, or all) (default (none))
+  ui.theme                          Color theme; auto follows the terminal background (default auto)
+  ui.orgTag                         Show the [org] tag beside accounts; auto only where accounts share an email (default auto)
+  run.shareHistory                  cswap run shares one chat history across accounts (default true)
+  updates.check                     Check PyPI once a day and print a hint when a newer release exists (default true)
+  usage.headerProbe                 Read setup-token usage from a 1-token Haiku request's rate-limit headers (opt-in: uses quota) (default false)
+  usage.fableProbe                  With usage.headerProbe, also read Fable's weekly limit from a 1-token Fable request (opt-in: uses Fable quota) (default false)
+  usage.requestLog                  Log one line per usage request (slot, token tag, request id, cf-ray) to trace a 429 (opt-in) (default false)
+
+Examples:
+  cswap config                              # list effective settings
+  cswap config get autoswitch.threshold
+  cswap config set autoswitch.threshold 80
+  cswap config set autoswitch.weeklyThreshold 97  # own line for the 7d/per-model windows
+  cswap config unset autoswitch.threshold   # back to the default
+  cswap config path                         # the file `set` writes
+        

@@ -1,0 +1,8 @@
+usage: cswap config get [-h] [--json] KEY
+
+positional arguments:
+  KEY         Dotted key, e.g. autoswitch.threshold
+
+options:
+  -h, --help  show this help message and exit
+  --json      Emit machine-readable JSON to stdout

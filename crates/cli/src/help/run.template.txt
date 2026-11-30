@@ -1,0 +1,41 @@
+usage: QQQQQ run [-h] [--no-share] [--share-history | --no-share-history]
+                 [--require-session] [--debug]
+                 [NUM|EMAIL]
+
+[EXPERIMENTAL] Launch Claude Code as a stored account in this terminal only (the default login and other terminals are unaffected).
+
+positional arguments:
+  NUM|EMAIL             Account to run (number or email). Omit to use the
+                        current directory's mapping (see `cswap map`).
+
+options:
+  -h, --help            show this help message and exit
+  --no-share            Don't share settings/keybindings/CLAUDE.md/skills/comm
+                        ands/agents/rules from ~/.claude into the session
+                        profile (and remove previously shared items). Chat
+                        history is not affected: see --no-share-history
+  --share-history, --no-share-history
+                        Share conversation history (projects/ and
+                        history.jsonl) from ~/.claude into the session
+                        profile, so every account sees one unified history.
+                        This is the default; history the profile already
+                        accumulated is merged into ~/.claude first. --no-
+                        share-history keeps this account's history separate
+                        for this launch, `cswap config set run.shareHistory
+                        false` for every launch. On Windows, projects/ is
+                        shared either way and history.jsonl only when symlinks
+                        are allowed (Developer Mode, or an elevated terminal).
+  --require-session     Refuse to launch when the account is already the
+                        active default login, instead of running plain claude
+                        on that login (which a later switch could pull out
+                        from under the session)
+  --debug               Enable debug logging
+
+Examples:
+  cswap run 2
+  cswap run user@example.com
+  cswap run 2 --no-share
+  cswap run 2 --no-share-history
+  cswap run 2 --require-session
+  cswap run 2 -- --resume
+        

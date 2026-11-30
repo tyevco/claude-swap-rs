@@ -1,0 +1,5 @@
+usage: cswap config list [-h] [--json]
+
+options:
+  -h, --help  show this help message and exit
+  --json      Emit machine-readable JSON to stdout

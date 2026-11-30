@@ -1,0 +1,2 @@
+# Help text is compiled in with include_str! and must keep LF endings on Windows checkouts.
+crates/cli/src/help/*.txt text eol=lf
