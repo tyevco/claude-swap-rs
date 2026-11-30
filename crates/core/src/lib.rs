@@ -7,6 +7,7 @@
 pub mod clock;
 pub mod env;
 pub mod error;
+pub mod fsutil;
 pub mod keychain;
 pub mod paths;
 

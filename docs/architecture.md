@@ -23,9 +23,10 @@ auto-switch) that this codebase reproduces.
 | `env` | test fixtures in `conftest.py` | `Env`: home, env vars, platform, Keychain, clock; the sandbox write guard |
 | `clock` | | `Clock`, `SystemClock`, `FakeClock` |
 | `keychain` | | `Keychain` trait and `MemoryKeychain` |
+| `fsutil` | `fsutil.py` | Atomic publish, Windows-tolerant replace/read, symlinks and junctions |
 | `paths` | `paths.py` | Claude Code's config and credential paths, the backup root, legacy migration |
 
-Not yet ported: `fsutil`, `locking`, `claude_locks`, `macos_keychain`, `credentials`,
+Not yet ported: `locking`, `claude_locks`, `macos_keychain`, `credentials`,
 `process_detection`, `spawn`, `oauth`, `subscription`, `usage_store`, `poll_policy`, `lines`,
 `pace`, `snapshot_source`, `models`, `switcher`, `printer`, `json_output`, `settings`,
 `autoswitch`, `signin`, `session`, `mappings`, `transfer`, `migrations`, `update_check`.
