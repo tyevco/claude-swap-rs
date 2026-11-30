@@ -24,6 +24,7 @@
 //! ([`Context::from_process`]); tests build one over a sandboxed `Env` and a
 //! captured console.
 
+pub mod app;
 pub mod auto;
 pub mod commands;
 pub mod logging;
@@ -115,12 +116,15 @@ pub struct Context {
     pub handle_signals: bool,
     /// Builds the engine `cswap auto` runs ([`auto::real_engine`]).
     pub auto_engine: auto::EngineFactory,
+    /// Starts the tray app for `tui`, `watch` and `menubar` ([`app::launch_tray`]).
+    pub launch_app: app::AppLauncher,
 }
 
 impl Context {
     /// A context over `env` and `console` with no terminals, not root, the
     /// home directory as working directory, no logger or signal handlers
-    /// installed, and the real update check and auto-switch engine.
+    /// installed, the real update check and auto-switch engine, and no tray
+    /// app launches (a test must never start a real app).
     pub fn new(env: Env, console: Console, prog: &str) -> Self {
         Context {
             cwd: env.home.clone(),
@@ -136,6 +140,7 @@ impl Context {
             update_notice: update_check::passive_notice,
             handle_signals: false,
             auto_engine: auto::real_engine,
+            launch_app: app::no_launch,
         }
     }
 
@@ -157,6 +162,7 @@ impl Context {
             update_notice: update_check::passive_notice,
             handle_signals: true,
             auto_engine: auto::real_engine,
+            launch_app: app::launch_tray,
             env,
         }
     }

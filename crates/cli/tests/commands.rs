@@ -161,17 +161,55 @@ fn upgrade_is_dispatched_and_never_leaves_the_sandbox() {
     }
 }
 
-#[test]
-fn unported_commands_fail_like_a_handled_error() {
-    let h = Home::new();
-    let out = h.run(&["tui"]);
-    assert_eq!(out.code, 1);
-    assert!(out.out.is_empty());
-    assert_eq!(out.err, "Error: 'cswap tui' is not ported yet\n");
+static LAUNCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-    for args in [&["run", "1"][..], &["watch"], &["menubar"]] {
-        assert_eq!(h.run(args).code, 1, "{args:?}");
+fn record_launch(_exe: Option<&std::path::Path>, arg: &str) -> std::io::Result<()> {
+    LAUNCHED.lock().unwrap().push(arg.to_string());
+    Ok(())
+}
+
+fn no_app(_exe: Option<&std::path::Path>, _arg: &str) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "the cswap tray app is not installed",
+    ))
+}
+
+#[test]
+fn dashboard_verbs_open_the_tray_app_on_their_view() {
+    let h = Home::new();
+    for (args, want) in [
+        (&["tui"][..], "--dashboard"),
+        (&["watch"], "--watch"),
+        (&["menubar"], "--tray"),
+    ] {
+        let out = h.run_with(args, |c| c.launch_app = record_launch);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.err);
+        assert!(
+            LAUNCHED.lock().unwrap().iter().any(|a| a == want),
+            "{args:?}"
+        );
     }
+}
+
+#[test]
+fn service_actions_point_at_the_apps_start_at_login() {
+    let h = Home::new();
+    let out = h.run_with(&["menubar", "--install-service"], |c| c.launch_app = no_app);
+    assert_eq!(out.code, 1);
+    assert!(out.err.contains("Start at login"), "{}", out.err);
+}
+
+#[test]
+fn a_missing_tray_app_is_reported() {
+    let h = Home::new();
+    let out = h.run_with(&["tui"], |c| c.launch_app = no_app);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.err.contains("could not open the tray app"),
+        "{}",
+        out.err
+    );
 }
 
 #[test]

@@ -102,23 +102,13 @@ impl Run<'_> {
         }
     }
 
-    fn not_ported(&self) -> CmdResult {
-        Err(CommandError {
-            type_name: "NotPortedError",
-            message: format!(
-                "'{} {}' is not ported yet",
-                self.ctx.prog,
-                self.command.verb()
-            ),
-        })
-    }
-
     /// Run the command; its exit code, or a handled error.
     pub fn dispatch(&self) -> CmdResult {
         match self.command {
             Command::Auto(args) => self.auto(args),
             Command::Upgrade => crate::upgrade::run(self),
-            Command::Tui | Command::Watch | Command::Menubar { .. } => self.not_ported(),
+            Command::Tui | Command::Watch => self.open_app(None),
+            Command::Menubar { action, .. } => self.open_app(Some(*action)),
             Command::Config { json, action } => self.config(*json, action),
             Command::Map { account, path } => self.map(account.as_deref(), path.as_deref()),
             Command::Unmap { path } => self.unmap(path.as_deref()),
@@ -480,6 +470,29 @@ impl Run<'_> {
             },
         )?;
         Ok(u8::try_from(code.clamp(0, 255)).unwrap_or(1))
+    }
+
+    /// `tui`, `watch`, `menubar` (and bare `cswap` at a terminal): open the
+    /// tray app on the matching view.
+    fn open_app(&self, action: Option<crate::parse::MenubarAction>) -> CmdResult {
+        let arg = match crate::app::launch_arg(self.command.verb(), action) {
+            Ok(arg) => arg,
+            Err(msg) => {
+                self.warning_stderr(&msg);
+                return Ok(1);
+            }
+        };
+        match (self.ctx.launch_app)(self.ctx.exe.as_deref(), arg) {
+            Ok(()) => Ok(0),
+            Err(e) => {
+                self.error(&format!(
+                    "Error: could not open the tray app ({e}). Install it from the \
+                     claude-swap-rs releases, or use `{} list` / `{} auto`.",
+                    self.ctx.prog, self.ctx.prog
+                ));
+                Ok(1)
+            }
+        }
     }
 
     /// `export`, `import`, `import-usage`: the transfer module prints its own
