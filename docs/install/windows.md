@@ -72,7 +72,19 @@ repository root. They are unsigned, so SmartScreen warns: choose **More info ▸
 `cswap tui`, `cswap watch` and `cswap menubar` start the app when `cswap-tray.exe` sits in the
 same folder as `cswap.exe`; copy it there, or start the app from the Start menu.
 
-<!-- screenshot: windows-overview (captured by .github/workflows/screenshots.yml) -->
+![The dashboard on Windows](/screenshots/windows-overview-light.png){.only-light}
+![The dashboard on Windows](/screenshots/windows-overview-dark.png){.only-dark}
+
+::: details The other views on Windows
+![Switch view on Windows](/screenshots/windows-switch-light.png){.only-light}
+![Switch view on Windows](/screenshots/windows-switch-dark.png){.only-dark}
+
+![Auto view on Windows](/screenshots/windows-auto-light.png){.only-light}
+![Auto view on Windows](/screenshots/windows-auto-dark.png){.only-dark}
+
+![Settings view on Windows](/screenshots/windows-settings-light.png){.only-light}
+![Settings view on Windows](/screenshots/windows-settings-dark.png){.only-dark}
+:::
 
 The app lives in the notification area. Windows may tuck a new icon under the **^** overflow
 arrow; drag it onto the taskbar to keep it visible. The window has its own menu bar (File, Edit,

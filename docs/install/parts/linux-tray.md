@@ -28,7 +28,15 @@ bar (File, Edit, Accounts, ...), and Settings ▸ **Start at login** writes an X
 ![The dashboard on Linux (Openbox, WebKitGTK 4.1)](/screenshots/linux-overview-light.png){.only-light}
 ![The dashboard on Linux (Openbox, WebKitGTK 4.1)](/screenshots/linux-overview-dark.png){.only-dark}
 
-::: details The Auto view on Linux
-![The Auto view on Linux](/screenshots/linux-auto-light.png){.only-light}
-![The Auto view on Linux](/screenshots/linux-auto-dark.png){.only-dark}
+::: details The other views on Linux
+![Switch view on Linux](/screenshots/linux-switch-light.png){.only-light}
+![Switch view on Linux](/screenshots/linux-switch-dark.png){.only-dark}
+
+![Auto view on Linux](/screenshots/linux-auto-light.png){.only-light}
+![Auto view on Linux](/screenshots/linux-auto-dark.png){.only-dark}
+
+![Settings view on Linux](/screenshots/linux-settings-light.png){.only-light}
+![Settings view on Linux](/screenshots/linux-settings-dark.png){.only-dark}
 :::
+
+![The tray icon (top right) and the dashboard on a Linux desktop](/screenshots/linux-desktop.png)
