@@ -7,6 +7,10 @@ pub enum Error {
     #[error("{0}")]
     Migration(String),
 
+    /// The demo store could not be built (the `demo` feature only).
+    #[error("demo: {0}")]
+    Demo(String),
+
     /// A sandboxed [`crate::Env`] refused a write outside its root. Only test
     /// environments are sandboxed, so this always means a test escaped its home.
     #[error("refusing to write outside the sandbox: {}", .0.display())]

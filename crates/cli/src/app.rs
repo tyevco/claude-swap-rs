@@ -1,7 +1,7 @@
 //! `cswap tui`, `cswap watch` and `cswap menubar`: open the tray app.
 //!
 //! The Python version's Textual dashboard and macOS menu bar are replaced by
-//! one Tauri app (`apps/tray`, see `docs/tray.md`). These verbs start it with
+//! one Tauri app (`apps/tray`, see `docs/use/tray.md`). These verbs start it with
 //! the launch argument for the view asked for; the app is single-instance, so
 //! a running one brings that view forward instead.
 

@@ -61,6 +61,7 @@ impl From<cswap_core::Error> for CommandError {
         use cswap_core::Error as E;
         let type_name = match &err {
             E::Migration(_) => "MigrationError",
+            E::Demo(_) => "DemoError",
             E::OutsideSandbox(_) => "SandboxError",
             E::Lock(_) => "LockError",
             E::ClaudeCodeLockTimeout(_) => "ClaudeCodeLockTimeout",
@@ -143,6 +144,37 @@ impl Context {
             install_logger: false,
             update_notice: update_check::passive_notice,
             handle_signals: false,
+            auto_engine: auto::real_engine,
+            launch_app: app::no_launch,
+            service_runner: std::sync::Arc::new(cswap_core::service::SystemRunner::new(&env)),
+            env,
+        }
+    }
+
+    /// The `demo` feature's context: the real standard streams over
+    /// [`cswap_core::demo`]'s sandboxed store, seeded with fictional
+    /// accounts, rooted at `root`. No logger, update check, app launch or
+    /// service manager: nothing outside `root` is read or written.
+    #[cfg(feature = "demo")]
+    pub fn demo(prog: &str, root: &Path) -> Self {
+        let env = cswap_core::demo::env(root);
+        let (quiet, _, _) = Console::captured(Printer::default());
+        let switcher = cswap_core::switcher::Switcher::new(env.clone(), quiet, false)
+            .expect("demo: open the sandboxed store");
+        cswap_core::demo::seed(&switcher).expect("demo: seed the sandboxed store");
+        cswap_core::demo::refresh_readings(&switcher).expect("demo: canned readings");
+        Context {
+            console: Console::stdio(Printer::default()),
+            prog: prog.to_string(),
+            stdin_tty: std::io::stdin().is_terminal(),
+            stdout_tty: std::io::stdout().is_terminal(),
+            stderr_tty: std::io::stderr().is_terminal(),
+            is_root: false,
+            cwd: env.home.clone(),
+            exe: None,
+            install_logger: false,
+            update_notice: |_, _, _, _| None,
+            handle_signals: true,
             auto_engine: auto::real_engine,
             launch_app: app::no_launch,
             service_runner: std::sync::Arc::new(cswap_core::service::SystemRunner::new(&env)),
@@ -285,6 +317,15 @@ pub fn run() -> ExitCode {
     let mut args = std::env::args_os();
     let prog = prog_name(args.next().as_deref());
     let argv: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+    // A demo build never opens the real store: each run seeds a fresh
+    // temporary one (its Keychain is in memory, so it cannot outlive the run).
+    #[cfg(feature = "demo")]
+    let (_demo_tmp, ctx) = {
+        let tmp = tempfile::tempdir().expect("demo: temporary root");
+        let ctx = Context::demo(&prog, tmp.path());
+        (tmp, ctx)
+    };
+    #[cfg(not(feature = "demo"))]
     let ctx = Context::from_process(&prog);
     let code = execute(&ctx, &argv);
     let _ = std::io::stdout().flush();

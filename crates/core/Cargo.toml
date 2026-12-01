@@ -9,6 +9,9 @@ rust-version.workspace = true
 [features]
 # Differential tests only (tests/differential/): honour CSWAP_TEST_API_ORIGIN.
 test-api-origin = []
+# Debug builds only: `demo`, a sandboxed store seeded with fictional accounts
+# for screenshots and documentation.
+demo = []
 
 [dependencies]
 serde.workspace = true

@@ -1,0 +1,143 @@
+# Captures the tray app's dashboard on Linux and Windows for the docs site.
+#
+# Run it by hand (Actions > Screenshots > Run workflow). Each job builds the
+# tray app with the `demo` feature (a sandboxed store of fictional accounts,
+# never the runner's own home; see crates/core/src/demo.rs) and starts it with
+# `--demo-tour`, which steps through every view in the light and dark theme
+# and waits for this job to capture each one. The PNGs are uploaded as an
+# artifact; copy the ones you want into docs/public/screenshots/.
+# macOS shots are taken locally: there the tour saves WebKit's own snapshot.
+name: Screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/tray/pnpm-lock.yaml
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            xvfb openbox stalonetray xdotool imagemagick dbus-x11
+      - name: Build the demo app
+        working-directory: apps/tray
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --debug --features demo --no-bundle
+      - name: Capture
+        run: |
+          out="$RUNNER_TEMP/shots"
+          mkdir -p "$out"
+          Xvfb :99 -screen 0 1280x860x24 &
+          export DISPLAY=:99
+          sleep 2
+          openbox &
+          stalonetray --geometry 6x1-0+0 --icon-size 22 &
+          sleep 1
+          dbus-run-session -- target/debug/cswap-tray --dashboard --demo-tour "$out" > "$out/app.log" 2>&1 &
+          first=1
+          for _ in $(seq 1 600); do
+            [ -f "$out/finished" ] && break
+            for ready in "$out"/ready-*; do
+              [ -e "$ready" ] || continue
+              name=${ready##*/ready-}
+              [ -e "$out/done-$name" ] && continue
+              sleep 1
+              wid=$(xdotool search --onlyvisible --name '^cswap$' | head -1)
+              import -frame -window "$wid" "$out/linux-$name.png"
+              if [ "$first" = 1 ]; then import -window root "$out/linux-desktop.png"; first=0; fi
+              touch "$out/done-$name"
+            done
+            sleep 0.5
+          done
+          ls "$out"
+          test -f "$out/finished"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-linux
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/tray/pnpm-lock.yaml
+      - name: Build the demo app
+        working-directory: apps/tray
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --debug --features demo --no-bundle
+      - name: Capture
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "shots"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Win {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+          }
+          "@
+          $app = Start-Process -FilePath "target\debug\cswap-tray.exe" -ArgumentList "--dashboard", "--demo-tour", $out -PassThru
+          $deadline = (Get-Date).AddMinutes(10)
+          while (-not (Test-Path (Join-Path $out "finished")) -and (Get-Date) -lt $deadline) {
+            foreach ($ready in Get-ChildItem -Path $out -Filter "ready-*" -ErrorAction SilentlyContinue) {
+              $name = $ready.Name.Substring(6)
+              $done = Join-Path $out "done-$name"
+              if (Test-Path $done) { continue }
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              $h = $app.MainWindowHandle
+              [void][Win]::SetForegroundWindow($h)
+              $r = New-Object Win+RECT
+              [void][Win]::GetWindowRect($h, [ref]$r)
+              $bmp = New-Object System.Drawing.Bitmap ($r.Right - $r.Left), ($r.Bottom - $r.Top)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $dc = $g.GetHdc()
+              # PW_RENDERFULLCONTENT: include the WebView2 content.
+              [void][Win]::PrintWindow($h, $dc, 2)
+              $g.ReleaseHdc($dc)
+              $bmp.Save((Join-Path $out "windows-$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+              New-Item -ItemType File -Path $done | Out-Null
+            }
+            Start-Sleep -Milliseconds 500
+          }
+          Get-ChildItem $out
+          if (-not (Test-Path (Join-Path $out "finished"))) { throw "the tour did not finish" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-windows
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: error

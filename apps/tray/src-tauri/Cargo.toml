@@ -30,6 +30,14 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
+tempfile = { workspace = true, optional = true }
+
+# The demo tour's web view snapshot (macOS, `demo` feature only).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSImage"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSData", "NSError"] }
+objc2-web-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -37,3 +45,13 @@ tempfile.workspace = true
 [features]
 # Set by `tauri build`: serve the bundled frontend instead of the dev server.
 custom-protocol = ["tauri/custom-protocol"]
+# Debug builds only: run over a sandboxed store of fictional accounts, for
+# screenshots: cswap-core's `demo` module, and `--demo-tour` (src/demo.rs).
+demo = [
+    "cswap-core/demo",
+    "dep:tempfile",
+    "dep:block2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+    "dep:objc2-web-kit",
+]

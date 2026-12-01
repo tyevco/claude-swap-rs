@@ -9,6 +9,9 @@ rust-version.workspace = true
 [features]
 # Differential tests only (tests/differential/): see cswap-core's feature.
 test-api-origin = ["cswap-core/test-api-origin"]
+# Debug builds only: run against a sandboxed store of fictional accounts, for
+# documentation (see cswap-core's `demo` module).
+demo = ["cswap-core/demo", "dep:tempfile"]
 
 [dependencies]
 cswap-core.workspace = true
@@ -17,6 +20,7 @@ serde_json.workspace = true
 log.workspace = true
 chrono.workspace = true
 sha2.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

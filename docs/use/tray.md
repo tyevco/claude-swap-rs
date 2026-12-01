@@ -5,9 +5,15 @@ It replaces the Python version's macOS menu bar (`cswap menubar`) and its termin
 dashboard (`cswap tui`, `cswap watch`). All account logic is `cswap-core`'s; the app
 formats what the core reports and hosts its auto-switch engine.
 
+![The dashboard's Overview on macOS](/screenshots/macos-overview-light.png){.only-light}
+![The dashboard's Overview on macOS](/screenshots/macos-overview-dark.png){.only-dark}
+
 ## Running it
 
-From `apps/tray` (Node 24 and pnpm):
+Installing it: [macOS](../install/macos.md#_4-build-the-tray-app-optional),
+[Windows](../install/windows.md#_4-build-the-tray-app-optional),
+[Linux](../install/linux-debian.md#_4-build-the-tray-app-optional). For development, from
+`apps/tray` (Node 24 and pnpm):
 
 ```sh
 pnpm install
@@ -18,6 +24,38 @@ pnpm tauri build    # release bundle (.app/.dmg, .msi, .deb/.AppImage)
 `pnpm build` type-checks and builds the frontend alone. The Rust side builds with the
 rest of the workspace (`cargo test --all`); on Linux it needs WebKitGTK 4.1 and the
 app indicator library (see `.github/workflows/ci.yml`).
+
+## The views
+
+| View | Shows |
+|---|---|
+| Overview | The active account's card (usage windows, badges, its policy editor) and the other accounts |
+| Switch | Every account; click one to switch, or **Switch to best**, **Next available**, **Rotate to next** |
+| Watch | A grid of every account's card, hands-off until **Switch…** arms one pick |
+| Auto | Who runs auto-switch, **Check now** (one dry-run tick), the next best account and the decision log |
+| Settings | Appearance, tray title, the `autoswitch.*` settings and switch history |
+
+::: details Screenshots of each view
+**Switch**
+
+![Switch view](/screenshots/macos-switch-light.png){.only-light}
+![Switch view](/screenshots/macos-switch-dark.png){.only-dark}
+
+**Watch**
+
+![Watch view](/screenshots/macos-watch-light.png){.only-light}
+![Watch view](/screenshots/macos-watch-dark.png){.only-dark}
+
+**Auto** (dry-run: with both team accounts over the line it would move to the fallback account)
+
+![Auto view](/screenshots/macos-auto-light.png){.only-light}
+![Auto view](/screenshots/macos-auto-dark.png){.only-dark}
+
+**Settings**
+
+![Settings view](/screenshots/macos-settings-light.png){.only-light}
+![Settings view](/screenshots/macos-settings-dark.png){.only-dark}
+:::
 
 ## Launch arguments
 
@@ -85,7 +123,7 @@ warning, an engine error (once per distinct message per hour), and the engine st
 ## Auto-switch
 
 With **Auto-switch accounts** on, the app runs the core engine live on a worker thread,
-the same engine as `cswap auto`, with the same rules ([auto-switch.md](auto-switch.md)).
+the same engine as `cswap auto`, with the same rules ([auto-switch rules](../reference/auto-switch.md)).
 It shares `autoswitch_state.json` and its lock with any `cswap auto` on the machine.
 The on/off choice is kept across restarts. If the engine stops, the menu's first row
 says so and restarts it on a click.
@@ -100,7 +138,7 @@ service).
 
 ### The background service
 
-Auto-switch can instead run as a background service ([service.md](service.md)), which
+Auto-switch can instead run as a background service ([background service](service.md)), which
 starts at login without the app. Turn it on with Settings ▸ **Run auto-switch as a
 background service**, the application menu's Auto-switch ▸ Background service, or
 `cswap service install`. While it is installed:

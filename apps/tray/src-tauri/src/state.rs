@@ -200,6 +200,37 @@ impl Core {
         ))
     }
 
+    /// The `demo` feature's core: a sandboxed temporary store seeded with
+    /// [`cswap_core::demo`]'s fictional accounts, its canned readings renewed
+    /// before their hold lapses. Never reads or writes the real home or
+    /// Keychain, and runs no service manager (the sandbox refuses it).
+    #[cfg(feature = "demo")]
+    pub fn open_demo() -> Result<Arc<Core>, String> {
+        static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let root = ROOT.get_or_init(|| tempfile::tempdir().expect("demo: temporary root"));
+        let env = cswap_core::demo::env(root.path());
+        let (quiet, _, _) = Console::captured(Printer::default());
+        let seeder = Switcher::new(env.clone(), quiet, false).map_err(|e| error_text(&e))?;
+        cswap_core::demo::seed(&seeder).map_err(|e| error_text(&e))?;
+        let (console, out, err) = Console::captured(Printer::default());
+        let switcher =
+            Arc::new(Switcher::new(env.clone(), console, false).map_err(|e| error_text(&e))?);
+        cswap::logging::install(&env, &switcher.backup_dir, false);
+        let renew = switcher.clone();
+        let _ = std::thread::Builder::new()
+            .name("cswap-demo".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(cswap_core::demo::REFRESH_EVERY);
+                    if let Err(e) = cswap_core::demo::refresh_readings(&renew) {
+                        log::warn!(target: "cswap::tray", "demo readings: {e}");
+                    }
+                }
+            });
+        let runner: Arc<dyn Runner> = Arc::new(service::SystemRunner::new(&env));
+        Ok(Core::with_switcher(env, switcher, out, err, None, runner))
+    }
+
     /// A core over `switcher`. `factory` builds engines; `None` builds the
     /// real [`AutoSwitchEngine`] from the current `autoswitch.*` settings.
     pub fn with_switcher(
@@ -862,6 +893,9 @@ impl Core {
 
     /// Open a terminal running `cswap login`.
     pub fn open_login_terminal(&self) -> Result<(), String> {
+        if cfg!(feature = "demo") {
+            return Err("Signing in is off in the demo build.".into());
+        }
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(PathBuf::from));
