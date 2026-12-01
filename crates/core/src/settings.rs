@@ -65,6 +65,10 @@ pub const SECTIONS: &[&str] = &["autoswitch", "ui", "run", "updates", "usage"];
 /// while a strictly better account is always taken. Under the `consume-first`
 /// strategy `hysteresis_pct` is instead the room a landing needs: that many
 /// points left under each of the target's own lines.
+///
+/// `fallback_return_pct` is the room a primary account needs under each of
+/// its own lines before a `fallback-return` lands on it. `None` keeps the
+/// hysteresis margin; `0` takes any primary below its lines.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AutoSwitchSettings {
     pub threshold: f64,
@@ -84,6 +88,16 @@ pub struct AutoSwitchSettings {
     /// switches off an account whose model quota is exhausted even while its
     /// 5h/7d windows still have headroom. `None`: account-wide 5h/7d only.
     pub model: Option<String>,
+    /// Room a primary needs under its own lines for `fallback-return`.
+    /// `None`: `hysteresis_pct`.
+    pub fallback_return_pct: Option<f64>,
+}
+
+impl AutoSwitchSettings {
+    /// The room a `fallback-return` landing needs under each of its lines.
+    pub fn fallback_return_margin(&self) -> f64 {
+        self.fallback_return_pct.unwrap_or(self.hysteresis_pct)
+    }
 }
 
 impl Default for AutoSwitchSettings {
@@ -98,6 +112,7 @@ impl Default for AutoSwitchSettings {
             include_api_key_accounts: false,
             unhealthy_ticks: 3,
             model: None,
+            fallback_return_pct: None,
         }
     }
 }
@@ -115,6 +130,7 @@ impl AutoSwitchSettings {
             "include_api_key_accounts" => V::Bool(self.include_api_key_accounts),
             "unhealthy_ticks" => V::Int(self.unhealthy_ticks),
             "model" => self.model.clone().map_or(V::None, V::Str),
+            "fallback_return_pct" => self.fallback_return_pct.map_or(V::None, V::Float),
             _ => unreachable!("unknown autoswitch field {field}"),
         }
     }
@@ -151,6 +167,7 @@ impl AutoSwitchSettings {
                     _ => None,
                 }
             }
+            "fallback_return_pct" => self.fallback_return_pct = value.as_f64(),
             _ => unreachable!("unknown autoswitch field {field}"),
         }
     }
@@ -440,6 +457,14 @@ pub static SETTING_SPECS: &[SettingSpec] = &[
         "model",
         Kind::String,
         "Also switch on these models' weekly limits (e.g. Fable, Fable,Opus, or all)",
+    ),
+    ranged(
+        "fallbackReturnPct",
+        "fallback_return_pct",
+        Kind::Float,
+        0.0,
+        50.0,
+        "Room a primary needs under its lines to leave a fallback account (unset: hysteresisPct)",
     ),
     choice(
         "ui",

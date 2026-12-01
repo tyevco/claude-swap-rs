@@ -37,6 +37,7 @@ pub mod signin;
 pub mod snapshot_source;
 pub mod spawn;
 pub mod subscription;
+pub mod switch_history;
 pub mod switcher;
 #[cfg(test)]
 pub(crate) mod testlog;

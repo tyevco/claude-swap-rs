@@ -1,7 +1,8 @@
 //! Argument parsing. Ports the parsing half of `cli.py`: `main()`'s flag parser,
 //! the subcommand rewrite, and the pre-dispatched parsers of `run`, `auto`,
 //! `config`, `map`, `unmap`, `unclaimed`, `alias`, `threshold`, `priority`,
-//! `swap` and `move`, plus `fallback`, modelled on `priority`.
+//! `swap` and `move`, plus `fallback`, modelled on `priority`, and `current`
+//! (Rust only, for scripts).
 //!
 //! The Python builds these with argparse, and its surface is the contract:
 //!
@@ -78,6 +79,7 @@ const OWN_PARSER_VERBS: &[&str] = &[
     "swap",
     "move",
     "service",
+    "current",
 ];
 
 /// Rewrite a leading memorable verb into the equivalent legacy flag argv.
@@ -129,13 +131,36 @@ pub enum AccountSetting {
     Unset { account: String },
 }
 
-/// `fallback`: list fallback accounts, mark one, or clear its mark.
+/// `fallback`: list fallback accounts, mark one, clear its mark, or report
+/// the time spent on them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallbackAction {
     List,
-    Set { account: String },
-    Unset { account: String },
+    Set {
+        account: String,
+    },
+    Unset {
+        account: String,
+    },
+    /// `--report [--reset] [--json]`.
+    Report {
+        json: bool,
+        reset: bool,
+    },
 }
+
+/// `cswap current --field`: the one value to print.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurrentField {
+    Number,
+    Email,
+    Alias,
+    Org,
+    OrgUuid,
+}
+
+/// The `--field` choices, as typed.
+pub const CURRENT_FIELDS: &[&str] = &["number", "email", "alias", "org", "org-uuid"];
 
 /// `cswap run`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,6 +362,11 @@ pub enum Command {
         action: ServiceAction,
         json: bool,
     },
+    /// `cswap current [--json] [--field F]`: the active account, for scripts.
+    Current {
+        json: bool,
+        field: Option<CurrentField>,
+    },
 }
 
 impl Command {
@@ -373,6 +403,7 @@ impl Command {
             Command::Upgrade => "upgrade",
             Command::Purge => "purge",
             Command::Service { .. } => "service",
+            Command::Current { .. } => "current",
         }
     }
 
@@ -384,7 +415,9 @@ impl Command {
             | Command::Switch { json, .. }
             | Command::SwitchTo { json, .. }
             | Command::Config { json, .. }
-            | Command::Service { json, .. } => *json,
+            | Command::Service { json, .. }
+            | Command::Current { json, .. }
+            | Command::Fallback(FallbackAction::Report { json, .. }) => *json,
             Command::Auto(args) => args.json,
             _ => false,
         }
@@ -423,6 +456,7 @@ pub fn parse(argv: &[String], prog: &str, interactive: bool) -> Result<Invocatio
             "swap" => parse_swap(rest, prog),
             "move" => parse_move(rest, prog),
             "service" => parse_service(rest),
+            "current" => parse_current(rest),
             _ => unreachable!("every verb in OWN_PARSER_VERBS has a parser"),
         };
     }
@@ -459,6 +493,7 @@ const THRESHOLD_HELP: &str = include_str!("help/threshold.txt");
 const PRIORITY_HELP: &str = include_str!("help/priority.txt");
 const FALLBACK_HELP: &str = include_str!("help/fallback.txt");
 const SERVICE_HELP: &str = include_str!("help/service.txt");
+const CURRENT_HELP: &str = include_str!("help/current.txt");
 
 /// The placeholder program name in the `*.template.txt` help files. It is five
 /// characters, like `cswap`, so argparse wrapped the usage lines as for `cswap`;
@@ -1500,25 +1535,75 @@ fn parse_priority(argv: &[String]) -> Result<Invocation, ParseExit> {
 
 /// `cswap fallback [NUM|EMAIL|ALIAS] [--unset]`, shaped like `priority`
 /// without the value: an account marks it, `--unset` clears the mark, and no
-/// account lists.
+/// account lists. `--report` (with `--reset` and `--json`) reports the time
+/// spent on fallback accounts instead.
 fn parse_fallback(argv: &[String]) -> Result<Invocation, ParseExit> {
     let cmd = with_debug(
         base("fallback")
             .arg(positional("account", "NUM|EMAIL|ALIAS"))
-            .arg(flag("unset")),
+            .arg(flag("unset"))
+            .arg(flag("report"))
+            .arg(flag("reset"))
+            .arg(flag("json")),
     );
     let parser = Parser::new("cswap fallback", FALLBACK_HELP, cmd);
     let m = parser.parse(argv)?;
     let unset = m.get_flag("unset");
-    let action = match (string(&m, "account"), unset) {
-        (None, true) => return Err(parser.error("NUM|EMAIL|ALIAS is required with --unset")),
-        (None, false) => FallbackAction::List,
-        (Some(account), true) => FallbackAction::Unset { account },
-        (Some(account), false) => FallbackAction::Set { account },
+    let (report, reset, json) = (
+        m.get_flag("report"),
+        m.get_flag("reset"),
+        m.get_flag("json"),
+    );
+    let account = string(&m, "account");
+    let action = if report {
+        if account.is_some() || unset {
+            return Err(parser.error("--report takes no NUM|EMAIL|ALIAS and no --unset"));
+        }
+        FallbackAction::Report { json, reset }
+    } else if reset || json {
+        return Err(parser.error("--reset and --json go with --report"));
+    } else {
+        match (account, unset) {
+            (None, true) => return Err(parser.error("NUM|EMAIL|ALIAS is required with --unset")),
+            (None, false) => FallbackAction::List,
+            (Some(account), true) => FallbackAction::Unset { account },
+            (Some(account), false) => FallbackAction::Set { account },
+        }
     };
     Ok(Invocation {
         debug: m.get_flag("debug"),
         command: Command::Fallback(action),
+    })
+}
+
+/// `cswap current [--json] [--field FIELD]`.
+fn parse_current(argv: &[String]) -> Result<Invocation, ParseExit> {
+    let cmd = with_debug(base("current").arg(flag("json")).arg(opt("field", "FIELD")));
+    let parser = Parser::new("cswap current", CURRENT_HELP, cmd);
+    let m = parser.parse(argv)?;
+    let field = match string(&m, "field").as_deref() {
+        None => None,
+        Some("number") => Some(CurrentField::Number),
+        Some("email") => Some(CurrentField::Email),
+        Some("alias") => Some(CurrentField::Alias),
+        Some("org") => Some(CurrentField::Org),
+        Some("org-uuid") => Some(CurrentField::OrgUuid),
+        Some(other) => {
+            let choices: Vec<String> = CURRENT_FIELDS.iter().map(|c| py_str_repr(c)).collect();
+            return Err(parser.error(&format!(
+                "argument --field: invalid choice: {} (choose from {})",
+                py_str_repr(other),
+                choices.join(", ")
+            )));
+        }
+    };
+    let json = m.get_flag("json");
+    if json && field.is_some() {
+        return Err(parser.error("argument --field: not allowed with argument --json"));
+    }
+    Ok(Invocation {
+        debug: m.get_flag("debug"),
+        command: Command::Current { json, field },
     })
 }
 

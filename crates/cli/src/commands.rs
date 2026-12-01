@@ -21,10 +21,12 @@ use cswap_core::settings::{
 };
 use cswap_core::switcher::login::LoginRequest;
 use cswap_core::switcher::{Console, Switcher};
-use cswap_core::{Platform, pyjson, update_check};
+use cswap_core::{Platform, pyjson, switch_history, update_check};
 use serde_json::{Value, json};
 
-use crate::parse::{AccountSetting, Command, ConfigAction, FallbackAction, SwitchStrategy};
+use crate::parse::{
+    AccountSetting, Command, ConfigAction, CurrentField, FallbackAction, SwitchStrategy,
+};
 use crate::{CommandError, Context, VERSION};
 
 type CmdResult = Result<u8, CommandError>;
@@ -132,6 +134,7 @@ impl Run<'_> {
             Command::Threshold(setting) => self.threshold(setting),
             Command::Priority(setting) => self.priority(setting),
             Command::Fallback(action) => self.fallback(action),
+            Command::Current { json, field } => self.current(*json, *field),
             Command::Swap { first, second } => self.swap(first, second),
             Command::Move { account, slot } => self.move_account(account, slot),
             _ => self.main_command(),
@@ -691,7 +694,189 @@ impl Run<'_> {
             }
             FallbackAction::Set { account } => switcher.set_account_fallback(account, true)?,
             FallbackAction::Unset { account } => switcher.set_account_fallback(account, false)?,
+            FallbackAction::Report { json, reset } => {
+                return self.fallback_report(&switcher, *json, *reset);
+            }
         }
+        Ok(0)
+    }
+
+    /// `cswap fallback --report [--reset] [--json]`: time on fallback
+    /// accounts from the switch history ([`cswap_core::switch_history`]).
+    fn fallback_report(&self, switcher: &Switcher, json: bool, reset: bool) -> CmdResult {
+        let now = cswap_core::oauth::epoch_secs(self.ctx.env.clock.now());
+        if reset {
+            switch_history::reset(&self.ctx.env, &switcher.backup_dir, now)?;
+        }
+        let fallbacks = switcher.fallback_account_numbers()?;
+        let active = switcher.current_account_number()?;
+        let report = switcher.fallback_report_over(active.as_deref(), &fallbacks);
+        if json {
+            self.out(&pyjson::dumps_indent2(&switch_history::report_json(
+                &report, now, &fallbacks,
+            )));
+            return Ok(0);
+        }
+        let p = self.p();
+        let span = |s: f64| cswap_core::oauth::format_countdown(s);
+        let at = |ts: f64| {
+            let dt = chrono::DateTime::from_timestamp(ts as i64, 0).unwrap_or_default();
+            let now_dt = chrono::DateTime::from_timestamp(now as i64, 0).unwrap_or_default();
+            cswap_core::oauth::reset_clock_string(dt, now_dt)
+        };
+        let entries = |n: usize| {
+            if n == 1 {
+                "1 entry".to_owned()
+            } else {
+                format!("{n} entries")
+            }
+        };
+        if reset {
+            self.out(&p.dimmed("Fallback report reset."));
+        }
+        self.out(&p.bolded("Fallback usage:"));
+        if fallbacks.is_empty() {
+            self.out(
+                &p.dimmed(
+                    "  No account is marked fallback (cswap fallback <num|email> marks one).",
+                ),
+            );
+        }
+        let now_line = match &report.active_account {
+            Some(num) => {
+                let who = format!("Account-{num} ({})", switcher.account_email(num)?);
+                match report.current_stint_seconds(now) {
+                    Some(s) => format!("on {} for {}", p.accent(&who), span(s)),
+                    None => format!("on {} (start not recorded)", p.accent(&who)),
+                }
+            }
+            None => p.dimmed("not on a fallback account"),
+        };
+        self.out(&format!("  Now:          {now_line}"));
+        self.out(&format!("  Today:        {}", span(report.today_seconds)));
+        self.out(&format!(
+            "  Last 7 days:  {} in {}",
+            span(report.last7d_seconds),
+            entries(report.entries7d)
+        ));
+        let since = match report.reset_at {
+            Some(r) => format!("Since {}:", at(r)),
+            None => "Recorded:".to_owned(),
+        };
+        self.out(&format!(
+            "  {since:<14}{} in {}",
+            span(report.since_reset_seconds),
+            entries(report.entries_since_reset)
+        ));
+        match &report.last_entry {
+            Some(e) => {
+                let from = e
+                    .from
+                    .as_deref()
+                    .map_or("(none)".to_owned(), |n| format!("Account-{n}"));
+                self.out(&format!(
+                    "  Last entry:   {}  {from} -> Account-{} ({})  {}",
+                    at(e.ts),
+                    e.to,
+                    e.to_email,
+                    e.trigger
+                ));
+                if let Some(detail) = &e.detail {
+                    self.out(&format!("                {}", p.dimmed(detail)));
+                }
+            }
+            None => self.out(&format!("  Last entry:   {}", p.dimmed("none recorded"))),
+        }
+        Ok(0)
+    }
+
+    /// `cswap current [--json] [--field F]`: the account Claude Code is
+    /// signed in as, for scripts.
+    ///
+    /// Reads `sequence.json` and one read of Claude Code's config, nothing
+    /// else: no network, no cswap or Claude Code lock, no migration (the
+    /// switcher is opened with [`Switcher::at`], not [`Switcher::new`]), no
+    /// log file. A shell prompt can call it on every line.
+    fn current(&self, json: bool, field: Option<CurrentField>) -> CmdResult {
+        let env = &self.ctx.env;
+        let switcher = Switcher::at(
+            env.clone(),
+            self.console.clone(),
+            false,
+            cswap_core::paths::backup_root(env),
+        );
+        let config = switcher
+            .read_json(&switcher.claude_config_path())
+            .unwrap_or_default();
+        let account = config
+            .get("oauthAccount")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let text = |k: &str| {
+            account
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let email = text("emailAddress");
+        if email.is_empty() {
+            return Err(CommandError {
+                type_name: "NoActiveAccountError",
+                message: "No active Claude account".into(),
+            });
+        }
+        let live_org_uuid = text("organizationUuid");
+        let data = switcher.get_sequence_data()?.unwrap_or_default();
+        let slot = Switcher::find_account_slot(&data, &email, &live_org_uuid);
+        let record = slot.as_ref().and_then(|n| {
+            data.get("accounts")
+                .and_then(|a| a.get(n))
+                .and_then(Value::as_object)
+        });
+        let stored = |k: &str| {
+            record
+                .and_then(|r| r.get(k))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let alias = stored("alias");
+        let org_name = match record {
+            Some(_) => stored("organizationName"),
+            None => text("organizationName"),
+        };
+        let fallback = slot
+            .as_deref()
+            .is_some_and(|n| Switcher::fallback_from_data(&data, n));
+        let number = slot.as_deref().and_then(|n| n.parse::<i64>().ok());
+        if json {
+            self.out(&pyjson::dumps_indent2(&json!({
+                "schemaVersion": cswap_core::json_output::SCHEMA_VERSION,
+                "number": number,
+                "email": email,
+                "alias": (!alias.is_empty()).then_some(alias.as_str()),
+                "organizationName": org_name,
+                "organizationUuid": live_org_uuid,
+                "fallback": fallback,
+                "managed": slot.is_some(),
+            })));
+            return Ok(0);
+        }
+        let line = match field {
+            Some(CurrentField::Number) => slot.clone().unwrap_or_default(),
+            Some(CurrentField::Email) => email,
+            Some(CurrentField::Alias) => alias,
+            Some(CurrentField::Org) => org_name,
+            Some(CurrentField::OrgUuid) => live_org_uuid,
+            None => match &slot {
+                Some(n) if !alias.is_empty() => format!("{n} {email} ({alias})"),
+                Some(n) => format!("{n} {email}"),
+                None => email,
+            },
+        };
+        self.out(&line);
         Ok(0)
     }
 

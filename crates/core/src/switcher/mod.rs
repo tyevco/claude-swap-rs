@@ -30,6 +30,7 @@
 //! | [`switch`] | `_switch_result_from_op`, `_switch_noop`, `switch` (with fallback accounts), `switch_to` |
 //! | [`perform`] | the switch transaction: `_live_matches_slot_backup`, `_self_switch_action`, `_prefetch_live_identity`, `_classify_outgoing_credential`, `_attribute_live_credential`, `_verdict_without_identity`, `_stash_live_credential`, `_rescue_foreign_successor`, `_read_target_credentials`, `_perform_switch`, `_activate_stored_login`, `_print_switch_followup`, `SwitchTransaction.rollback` |
 //! | [`purge`] | `_quarantined_history_files`, `purge` |
+//! | [`history`] | Rust only: the switch-history record each switch appends, its trigger, and the fallback usage report ([`crate::switch_history`]) |
 //! | [`policy`] | per-account policy: `switchable_account_numbers`, `_disabled_from_data`, `USER_ACCOUNT_SETTINGS`, `_carried_settings`, `_policy_from_data`, `account_policies`, `is_account_disabled`, `disabled_account_numbers`, `_resolve_for_policy_write`, `set_account_threshold`, `set_account_priority`, `set_account_disabled`, `account_kind_for`, and the fallback account (below) |
 //!
 //! `switcher.py` is ported whole. Every network call goes through
@@ -68,6 +69,7 @@ pub mod files;
 pub mod format;
 pub mod grant;
 pub mod guards;
+pub mod history;
 pub mod identity;
 pub mod list;
 pub mod login;
@@ -177,6 +179,9 @@ pub struct Switcher {
     /// The gap between successive usage-request launches in one collect pass
     /// ([`FETCH_STAGGER_S`]; zero in tests).
     pub(crate) fetch_stagger: Duration,
+    /// The trigger and detail a switch on this thread records in the
+    /// switch history (see [`history`]); absent is `manual`.
+    switch_reasons: Mutex<HashMap<ThreadId, (String, Option<String>)>>,
     #[cfg(test)]
     pub(crate) faults: testkit::FaultHook,
     #[cfg(test)]
@@ -239,6 +244,7 @@ impl Switcher {
             provenance_warned: Mutex::new(HashSet::new()),
             probe_verdicts: Mutex::new(HashMap::new()),
             fetch_stagger: Duration::from_secs_f64(FETCH_STAGGER_S),
+            switch_reasons: Mutex::new(HashMap::new()),
             #[cfg(test)]
             faults: testkit::FaultHook::default(),
             #[cfg(test)]

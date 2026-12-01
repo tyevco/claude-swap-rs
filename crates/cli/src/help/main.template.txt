@@ -6,6 +6,7 @@ Commands:
   QQQQQ help                       show this help
   QQQQQ list                       list managed accounts
   QQQQQ status                     show current account
+  QQQQQ current [--field F]        print the active account (for scripts)
   QQQQQ switch                     rotate to the next account
   QQQQQ switch <num|email>         switch to a specific account
   QQQQQ add                        add the account Claude Code is signed in as
@@ -21,6 +22,7 @@ Commands:
   QQQQQ priority <num|email> <tier>  set priority (higher first; default 0)
   QQQQQ priority                   list account priorities
   QQQQQ fallback [num|email]       mark a fallback account (bare: list; --unset clears)
+  QQQQQ fallback --report          time spent on fallback accounts, and why
   QQQQQ run <num|email> [-- ...]   run as an account, this terminal only
   QQQQQ run                        run the current dir's mapped account
   QQQQQ map <num|email> [path]     map a directory to an account

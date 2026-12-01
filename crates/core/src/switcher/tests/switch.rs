@@ -1057,3 +1057,59 @@ fn switch_after_an_upgrade_does_not_add_a_duplicate() {
     assert!(!h.stdout().to_lowercase().contains("automatically added"));
     assert_eq!(active(&h), json!(2));
 }
+
+// -- switch history --------------------------------------------------------------
+
+#[test]
+fn a_manual_switch_is_recorded_with_its_fallback_flags() {
+    let h = live_fleet(3);
+    answer_usage(&h, &[]);
+    h.sw.set_account_fallback("3", true).unwrap();
+    h.sw.switch_to("3", true, false).unwrap();
+    // A no-op switch onto the active account records nothing.
+    h.sw.switch_to("3", true, false).unwrap();
+    let records = crate::switch_history::read(&h.sw.backup_dir);
+    assert_eq!(records.len(), 1);
+    let r = &records[0];
+    assert_eq!(r.trigger, "manual");
+    assert_eq!((r.from.as_deref(), r.to.as_str()), (Some("1"), "3"));
+    assert_eq!(r.to_email, email(3));
+    assert!(r.to_fallback && !r.from_fallback);
+
+    let named =
+        h.sw.with_switch_reason("at-limit", Some("why".into()), || {
+            h.sw.switch_to("2", true, false)
+        })
+        .unwrap();
+    assert_eq!(named.unwrap()["switched"], true);
+    let records = crate::switch_history::read(&h.sw.backup_dir);
+    assert_eq!(records[1].trigger, "at-limit");
+    assert_eq!(records[1].detail.as_deref(), Some("why"));
+    assert!(records[1].from_fallback && !records[1].to_fallback);
+}
+
+#[test]
+fn status_and_list_json_carry_the_fallback_summary_only_with_a_fallback_account() {
+    let h = live_fleet(3);
+    answer_usage(&h, &[]);
+    let status = h.sw.status(true).unwrap().unwrap();
+    assert!(status.get("fallback").is_none());
+    let list = h.sw.list_accounts(false, true, None).unwrap().unwrap();
+    assert!(list.get("fallback").is_none());
+
+    h.sw.set_account_fallback("3", true).unwrap();
+    h.sw.switch_to("3", true, false).unwrap();
+    let status = h.sw.status(true).unwrap().unwrap();
+    let fb = &status["fallback"];
+    assert_eq!(fb["active"], true);
+    assert!(fb["since"].is_string());
+    assert_eq!(fb["last7dSeconds"], 0);
+    assert_eq!(fb["entries7d"], 1);
+    let list = h.sw.list_accounts(false, true, None).unwrap().unwrap();
+    assert_eq!(list["fallback"], *fb);
+
+    h.sw.switch_to("1", true, false).unwrap();
+    let status = h.sw.status(true).unwrap().unwrap();
+    assert_eq!(status["fallback"]["active"], false);
+    assert_eq!(status["fallback"]["since"], Value::Null);
+}

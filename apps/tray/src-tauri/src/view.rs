@@ -9,6 +9,7 @@ use cswap_core::oauth;
 use cswap_core::pace;
 use cswap_core::settings::{AutoSwitchSettings, parse_model_names};
 use cswap_core::subscription;
+use cswap_core::switch_history::FallbackReport;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -132,6 +133,66 @@ pub struct SnapshotView {
     pub weekly_threshold: Option<f64>,
     pub strategy: String,
     pub engine: EngineView,
+    /// Time on fallback accounts; `None` while no account is marked one.
+    pub fallback: Option<FallbackView>,
+}
+
+/// The Overview's fallback card.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FallbackView {
+    pub active: bool,
+    /// "On fallback for 1h 12m (corp) — 3h this week".
+    pub text: String,
+    pub entries7d: usize,
+    /// "Last entry 14:02: proactive (#1 5h 96% (line 90%))".
+    pub last_entry: Option<String>,
+}
+
+/// "3h", "1h 12m", "45m": a countdown without a zero minute part.
+fn span(seconds: f64) -> String {
+    let s = oauth::format_countdown(seconds);
+    s.strip_suffix(" 0m")
+        .or_else(|| s.strip_suffix(" 0h"))
+        .map_or(s.clone(), str::to_owned)
+}
+
+/// The fallback card from the report and the snapshot it describes.
+pub fn fallback_view(report: &FallbackReport, snap: &AccountsSnapshot, now: f64) -> FallbackView {
+    let week = format!("{} this week", span(report.last7d_seconds));
+    let name = report.active_account.as_deref().and_then(|n| {
+        snap.accounts.iter().find(|a| a.number == n).map(|a| {
+            if a.alias.is_empty() {
+                a.email.clone()
+            } else {
+                a.alias.clone()
+            }
+        })
+    });
+    let text = match (report.active, report.current_stint_seconds(now)) {
+        (true, Some(s)) => format!(
+            "On fallback for {} ({}) — {week}",
+            span(s),
+            name.unwrap_or_default()
+        ),
+        (true, None) => format!("On fallback ({}) — {week}", name.unwrap_or_default()),
+        (false, _) => format!("Not on fallback — {week}"),
+    };
+    let last_entry = report.last_entry.as_ref().map(|e| {
+        let at = chrono::DateTime::from_timestamp(e.ts as i64, 0).unwrap_or_default();
+        let now_dt = chrono::DateTime::from_timestamp(now as i64, 0).unwrap_or_default();
+        let when = oauth::reset_clock_string(at, now_dt);
+        match &e.detail {
+            Some(d) => format!("Last entry {when}: {} ({d})", e.trigger),
+            None => format!("Last entry {when}: {}", e.trigger),
+        }
+    });
+    FallbackView {
+        active: report.active,
+        text,
+        entries7d: report.entries7d,
+        last_entry,
+    }
 }
 
 /// The lines an account's windows are judged against: the 5h window against
@@ -316,6 +377,58 @@ pub fn candidates(snap: &AccountsSnapshot, settings: &AutoSwitchSettings) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_card_text() {
+        use cswap_core::switch_history::SwitchRecord;
+        let now = 1_800_000_000.0;
+        let mut corp = account("3", "corp@example.com", reading(10.0, 20.0, now));
+        corp.alias = "corp".into();
+        let snap = snapshot(
+            vec![account("1", "a@x.io", reading(95.0, 50.0, now)), corp],
+            Some("3"),
+        );
+        let entry = SwitchRecord {
+            ts: now - 72.0 * 60.0,
+            from: Some("1".into()),
+            from_email: Some("a@x.io".into()),
+            to: "3".into(),
+            to_email: "corp@example.com".into(),
+            trigger: "proactive".into(),
+            from_fallback: false,
+            to_fallback: true,
+            detail: Some("#1 5h 95% (line 90%)".into()),
+        };
+        let report = FallbackReport {
+            active: true,
+            active_account: Some("3".into()),
+            since: Some(now - 72.0 * 60.0),
+            today_seconds: 72.0 * 60.0,
+            last7d_seconds: 3.0 * 3600.0,
+            entries7d: 2,
+            reset_at: None,
+            since_reset_seconds: 3.0 * 3600.0,
+            entries_since_reset: 2,
+            last_entry: Some(entry),
+        };
+        let v = fallback_view(&report, &snap, now);
+        assert_eq!(v.text, "On fallback for 1h 12m (corp) — 3h this week");
+        assert!(
+            v.last_entry
+                .unwrap()
+                .ends_with(": proactive (#1 5h 95% (line 90%))")
+        );
+        let idle = FallbackReport {
+            active: false,
+            active_account: None,
+            since: None,
+            ..report
+        };
+        assert_eq!(
+            fallback_view(&idle, &snap, now).text,
+            "Not on fallback — 3h this week"
+        );
+    }
     use crate::testkit::{account, iso, reading, snapshot};
     use serde_json::json;
 

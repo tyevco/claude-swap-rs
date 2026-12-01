@@ -55,11 +55,14 @@ impl Switcher {
         let plans = self.plans_for_pass(&accounts_info, fetch)?;
 
         if json_output {
-            return Ok(Some(Value::Object(self.build_list_payload(
-                &accounts_info,
-                &entries,
-                Some(&plans),
-            )?)));
+            let mut payload = self.build_list_payload(&accounts_info, &entries, Some(&plans))?;
+            let active = accounts_info
+                .iter()
+                .rev()
+                .find(|r| r.is_active)
+                .map(|r| r.number.to_string());
+            self.insert_fallback_summary(&mut payload, active.as_deref())?;
+            return Ok(Some(Value::Object(payload)));
         }
 
         let seq = self.get_sequence_data()?.unwrap_or_default();
@@ -207,17 +210,43 @@ impl Switcher {
         Ok((entry, oauth::login_expires_at_epoch(&creds)))
     }
 
-    /// The `status --json` payload: no active account, an unmanaged one, or
-    /// a managed one with its usage.
+    /// The additive `fallback` object of `list --json` and `status --json`
+    /// (see [`crate::switch_history::summary_json`]), present only while an
+    /// account is marked fallback.
+    fn insert_fallback_summary(
+        &self,
+        payload: &mut serde_json::Map<String, Value>,
+        active: Option<&str>,
+    ) -> Result<()> {
+        if let Some(report) = self.fallback_report(active)? {
+            payload.insert(
+                "fallback".into(),
+                crate::switch_history::summary_json(&report),
+            );
+        }
+        Ok(())
+    }
+
+    /// The `status --json` payload, with the `fallback` summary.
     fn build_status_payload(&self) -> Result<Value> {
+        let (mut payload, active) = self.build_status_payload_base()?;
+        if let Value::Object(map) = &mut payload {
+            self.insert_fallback_summary(map, active.as_deref())?;
+        }
+        Ok(payload)
+    }
+
+    /// The `status --json` payload: no active account, an unmanaged one, or
+    /// a managed one with its usage; and the active managed slot.
+    fn build_status_payload_base(&self) -> Result<(Value, Option<String>)> {
         let Some((current_email, current_org)) = self.get_current_account() else {
-            return Ok(status_payload_no_active());
+            return Ok((status_payload_no_active(), None));
         };
         let Some(data) = self.get_sequence_data_migrated()?.filter(|d| !d.is_empty()) else {
-            return Ok(status_payload_unmanaged(&current_email));
+            return Ok((status_payload_unmanaged(&current_email), None));
         };
         let Some(account_num) = Self::find_account_slot(&data, &current_email, &current_org) else {
-            return Ok(status_payload_unmanaged(&current_email));
+            return Ok((status_payload_unmanaged(&current_email), None));
         };
         let empty = serde_json::Map::new();
         let acct = accounts_of(&data)
@@ -226,7 +255,7 @@ impl Switcher {
             .unwrap_or(&empty);
         let org_uuid = str_field(acct, "organizationUuid");
         let (entry, _) = self.active_account_usage(&account_num, &current_email, org_uuid)?;
-        Ok(status_payload_managed(
+        let payload = status_payload_managed(
             &ManagedStatus {
                 number: account_num.parse().unwrap_or_default(),
                 email: &current_email,
@@ -237,7 +266,8 @@ impl Switcher {
                 total_managed_accounts: accounts_of(&data).map_or(0, |a| a.len()),
             },
             self.env.clock.now(),
-        ))
+        );
+        Ok((payload, Some(account_num)))
     }
 
     /// Show the current account, or return the schema-v1 payload with

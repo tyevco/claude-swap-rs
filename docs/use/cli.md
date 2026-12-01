@@ -32,6 +32,7 @@ Accounts:
 |---|---|
 | `cswap list` (`ls`) | List accounts with their usage; `--json` for scripts, `--token-status` for token diagnostics |
 | `cswap status` | Show the active account |
+| `cswap current [--json] [--field F]` | Print the active account for scripts (see [Scripting](#scripting-which-account-is-active)) |
 | `cswap add [--slot N] [--alias NAME]` | Add the account Claude Code is signed in as |
 | `cswap login [--email E] [--sso] [--browser]` | Sign in to another account and add it; the active one stays |
 | `cswap login <num\|email>` | Sign in again as a stored account (for a dead token) |
@@ -134,8 +135,51 @@ Per-account policy for auto-switch:
 |---|---|
 | `cswap disable N` / `cswap enable N` | Hold an account out of rotation, or put it back |
 | `cswap fallback N [--unset]` | Mark a [fallback account](../guide/fallback-accounts.md); bare `cswap fallback` lists them |
+| `cswap fallback --report [--reset] [--json]` | Time spent on fallback accounts and why ([report](../guide/fallback-accounts.md#how-much-time-on-fallback)) |
 | `cswap threshold N PCT [--unset]` | One account's own switch-away line (40 to 99.9) |
 | `cswap priority N TIER [--unset]` | Tier for `priority-consume-first` (0 to 1000) |
+
+## Scripting: which account is active
+
+`cswap current` prints the account Claude Code is signed in as, one line, for a shell prompt or
+a script:
+
+```text
+$ cswap current
+2 bob@example.com (bob)
+$ cswap current --field email
+bob@example.com
+$ cswap current --json
+{
+  "schemaVersion": 1,
+  "number": 2,
+  "email": "bob@example.com",
+  "alias": "bob",
+  "organizationName": "",
+  "organizationUuid": "",
+  "fallback": false,
+  "managed": true
+}
+```
+
+- `--field number|email|alias|org|org-uuid` prints that value alone (an empty line when the
+  account has none, such as an alias).
+- A login cswap does not manage prints its email alone, and `"managed": false` with `"number":
+  null` in `--json`. It still exits `0`.
+- With no login at all it exits `1`; with `--json` it prints the
+  [error envelope](../reference/json-output.md#the-contract) (`NoActiveAccountError`).
+- It reads cswap's account list (`sequence.json`) and Claude Code's config, and nothing else: it
+  never makes a network request and never takes cswap's or Claude Code's locks, so a prompt can
+  run it on every line even while a switch is in progress.
+
+`cswap status --json` carries the same identity beside the active account's usage, but it may
+read usage over the network first:
+
+```sh
+cswap status --json | jq -r .active.email   # may fetch usage
+cswap current --field email                 # never fetches
+cswap current --json | jq -r '.alias // .email'
+```
 
 ## Background service
 
@@ -214,6 +258,7 @@ Keys:
   autoswitch.includeApiKeyAccounts  Allow rotating onto managed API-key accounts (bill per token) (default false)
   autoswitch.unhealthyTicks         Consecutive failed polls before an account is unhealthy (default 3)
   autoswitch.model                  Also switch on these models' weekly limits (e.g. Fable, Fable,Opus, or all) (default (none))
+  autoswitch.fallbackReturnPct      Room a primary needs under its lines to leave a fallback account (unset: hysteresisPct) (default (none))
   ui.theme                          Color theme; auto follows the terminal background (default auto)
   ui.orgTag                         Show the [org] tag beside accounts; auto only where accounts share an email (default auto)
   run.shareHistory                  cswap run shares one chat history across accounts (default true)
@@ -269,6 +314,7 @@ Commands:
   cswap help                       show this help
   cswap list                       list managed accounts
   cswap status                     show current account
+  cswap current [--field F]        print the active account (for scripts)
   cswap switch                     rotate to the next account
   cswap switch <num|email>         switch to a specific account
   cswap add                        add the account Claude Code is signed in as
@@ -284,6 +330,7 @@ Commands:
   cswap priority <num|email> <tier>  set priority (higher first; default 0)
   cswap priority                   list account priorities
   cswap fallback [num|email]       mark a fallback account (bare: list; --unset clears)
+  cswap fallback --report          time spent on fallback accounts, and why
   cswap run <num|email> [-- ...]   run as an account, this terminal only
   cswap run                        run the current dir's mapped account
   cswap map <num|email> [path]     map a directory to an account

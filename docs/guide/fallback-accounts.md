@@ -54,9 +54,55 @@ $ cswap auto --once --dry-run
 - It is chosen only when a move is **forced** (the active account is over its lines, at its limit
   or unreadable) and no primary account qualifies.
 - While it is active, each check looks for a primary account with room; the move back is reported
-  as `fallback-return`, and staying is reported as `staying-on-fallback`.
+  as `fallback-return`, and staying is reported as `staying-on-fallback`. How much room a primary
+  needs is `autoswitch.fallbackReturnPct` (below).
 - An explicit `cswap switch 3` can always name it.
 - It shows as `(fallback)` in `cswap list` and the tray menu, and `"fallback": true` in `--json`.
+
+## Coming back sooner or later
+
+A primary account takes over again once it has at least the hysteresis margin (10 points by
+default) of room under each of its own lines. `autoswitch.fallbackReturnPct` sets that room for
+the return alone:
+
+```sh
+cswap config set autoswitch.fallbackReturnPct 0    # any primary below its lines
+cswap config set autoswitch.fallbackReturnPct 25   # wait until a primary has 25 points of room
+cswap config unset autoswitch.fallbackReturnPct    # back to the hysteresis margin
+```
+
+`0` leaves the fallback account as soon as a primary is below its lines at all, which spends the
+least fallback quota but may come back to the fallback soon after. A larger value stays longer
+and moves back to a primary with room to work.
+
+## How much time on fallback
+
+Every switch that lands, from `cswap switch`, the dashboard or auto-switch, is recorded with its
+trigger in `switch_history.jsonl` in the backup root (the last 2,000 switches).
+`cswap fallback --report` reads it:
+
+```text
+$ cswap fallback --report
+Fallback usage:
+  Now:          on Account-3 (corp@example.com) for 1h 12m
+  Today:        1h 12m
+  Last 7 days:  3h 5m in 2 entries
+  Recorded:     3h 5m in 2 entries
+  Last entry:   16:50  Account-1 -> Account-3 (corp@example.com)  proactive
+                #1 5h 96% (line 90%), #2 5h 95% (line 90%)
+```
+
+- Time counts from a switch onto a fallback account until the next switch onto a primary one.
+  Leaving it outside cswap (a `/login` in Claude Code) is not recorded, so a stint that ends that
+  way is not counted.
+- The last entry names its trigger, and for an auto-switch move the primary accounts' fullest
+  window against its line at that moment.
+- `--reset` starts the since-reset totals now (the `Recorded` line becomes `Since <date>`);
+  today and the last 7 days are unaffected.
+- `--json` prints the same figures ([JSON output](../reference/json-output.md)). `cswap status
+  --json` and `cswap list --json` carry a short `fallback` summary, and the
+  [dashboard](../use/tray.md)'s Overview shows a card such as
+  "On fallback for 1h 12m (corp) — 3h this week" while an account is marked fallback.
 
 The exact rules (cooldown, slow polling while idle, how it ranks against API-key accounts) are in
 [Auto-switch rules: Fallback accounts](../reference/auto-switch.md#fallback-accounts).

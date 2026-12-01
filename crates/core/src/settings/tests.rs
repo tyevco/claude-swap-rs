@@ -396,7 +396,7 @@ fn registry_defaults_match_the_structs() {
     for spec in specs_in("autoswitch") {
         assert_eq!(auto.get(spec.field), spec.default());
     }
-    assert_eq!(SETTING_SPECS.len(), 16);
+    assert_eq!(SETTING_SPECS.len(), 17);
 }
 
 // --- set / unset ---

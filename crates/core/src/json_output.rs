@@ -60,7 +60,8 @@ fn num(f: f64) -> Value {
 }
 
 /// `datetime.fromtimestamp(t, utc).isoformat(timespec="seconds")` with `Z`.
-fn timestamp(epoch_s: f64) -> Option<String> {
+/// `YYYY-MM-DDTHH:MM:SSZ` for an epoch; `None` outside the years 1-9999.
+pub fn timestamp(epoch_s: f64) -> Option<String> {
     let iso = oauth::iso_from_ts(epoch_s)?;
     Some(format!("{}Z", &iso[..19]))
 }
