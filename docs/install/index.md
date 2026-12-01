@@ -36,7 +36,9 @@ And the tray app, each installer with `cswap` beside `cswap-tray`:
 | `cswap_<version>_amd64.deb`, `cswap-<version>-1.x86_64.rpm` | Linux x86_64 | `/usr/bin` |
 | `cswap_<version>_amd64.AppImage` | Linux x86_64 | Inside the image |
 
-`SHA256SUMS` has a checksum line for every asset.
+Each tray bundle the app updates itself from (the `.app.tar.gz`, `-setup.exe`, `.msi` and
+`.AppImage`) has a `<asset>.sig` signature beside it, and `latest.json` lists them for the app's
+updater ([Updates](../use/tray.md#updates)). `SHA256SUMS` has a checksum line for every asset.
 
 ::: info Not shipped yet
 - **Tray app on aarch64 Linux.** Build it from source (each Linux page says how).
@@ -51,8 +53,13 @@ And the tray app, each installer with `cswap` beside `cswap-tray`:
 
 `cswap upgrade` replaces the binary in place from the latest release (checked against
 `SHA256SUMS`), or runs `brew upgrade` for a Homebrew install, and restarts an installed background
-service onto the new build. The tray app does not update itself: install the newer release's
-installer over it, which also updates the `cswap` it carries.
+service onto the new build.
+
+The tray app updates itself, and the `cswap` it carries with it: it checks at launch and every
+6 hours and offers **Install & restart** ([Updates](../use/tray.md#updates)). That covers the
+macOS app, both Windows installers and the AppImage. A `.deb` or `.rpm` is updated by installing
+the newer package; the app tells you when one is out. `cswap upgrade` leaves a copy inside the app
+or a package alone and says how that copy updates.
 
 ## Building the CLI from source
 

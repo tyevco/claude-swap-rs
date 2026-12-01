@@ -1,10 +1,25 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "../lib/api";
-  import { app, applyTheme, loadSettings, run } from "../lib/store.svelte";
+  import { app, applyTheme, installUpdate, loadSettings, run, toast } from "../lib/store.svelte";
 
   let history = $state<string[]>([]);
   const s = $derived(app.settings);
+  const u = $derived(app.update);
+
+  async function checkUpdate() {
+    try {
+      app.update = await api.checkUpdate();
+      if (app.update.phase === "upToDate") toast(`cswap ${app.update.current} is the latest version.`);
+      else if (app.update.phase === "failed") toast(`Couldn't check for updates: ${app.update.error}`, true);
+    } catch (e) {
+      toast(String(e), true);
+    }
+  }
+
+  function checkedAt(ts: number | null): string {
+    return ts === null ? "not checked yet" : `checked ${new Date(ts * 1000).toLocaleString()}`;
+  }
 
   onMount(async () => {
     await loadSettings();
@@ -89,6 +104,37 @@
     <p class="muted note">Cooldown {s.autoswitch.cooldownSeconds.toFixed(0)}s · hysteresis {s.autoswitch.hysteresisPct}% · poll every {s.autoswitch.intervalSeconds.toFixed(0)}s. Shared with <code>cswap auto</code> and <code>cswap config</code>.</p>
   </div>
 
+  <h2>Updates</h2>
+  <div class="card group">
+    <label class="row"><span>Check for updates automatically <span class="muted">(at launch and every 6 hours)</span></span>
+      <input type="checkbox" checked={s.tray.check_for_updates} onchange={(e) => set("tray.check_for_updates", e.currentTarget.checked)} /></label>
+    {#if u}
+      <div class="row">
+        <span>
+          cswap {u.current}
+          <span class="muted">
+            · {u.phase === "checking" ? "checking…"
+              : u.phase === "installing" ? `installing ${u.version}…`
+              : u.phase === "available" ? `${u.version} is available`
+              : u.phase === "upToDate" ? "up to date"
+              : u.phase === "failed" ? "the last check failed"
+              : "not checked yet"}
+            {#if u.phase !== "checking" && u.phase !== "idle"}({checkedAt(u.checkedAt)}){/if}
+          </span>
+        </span>
+        <span class="choices">
+          {#if u.phase === "available"}
+            <button class="primary" onclick={installUpdate}>{u.installable ? "Install & restart" : "Release page…"}</button>
+          {/if}
+          <button disabled={u.phase === "checking" || u.phase === "installing"} onclick={checkUpdate}>Check for updates</button>
+        </span>
+      </div>
+      {#if u.error}<p class="note error">{u.error}</p>{/if}
+      {#if u.manual}<p class="muted note">{u.manual}</p>{/if}
+      {#if u.serviceNote}<p class="muted note">{u.serviceNote}</p>{/if}
+    {/if}
+  </div>
+
   <h2>Switch history</h2>
   <div class="card group">
     {#each history as h (h)}<div class="mono hist">{h}</div>{:else}<div class="muted">No switches logged yet</div>{/each}
@@ -137,5 +183,8 @@
   }
   code {
     font-size: 11px;
+  }
+  .error {
+    color: var(--crit);
   }
 </style>

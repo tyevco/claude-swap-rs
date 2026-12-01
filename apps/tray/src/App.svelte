@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, on, trayName, type EngineView, type Intent, type SettingsView, type SnapshotView, type ViewName } from "./lib/api";
+  import { api, on, trayName, type EngineView, type Intent, type SettingsView, type SnapshotView, type UpdateView, type ViewName } from "./lib/api";
   import Dialogs from "./lib/Dialogs.svelte";
+  import UpdateBanner from "./lib/UpdateBanner.svelte";
   import { app, applyTheme, loadSettings, run, setEngine } from "./lib/store.svelte";
   import Auto from "./views/Auto.svelte";
   import Overview from "./views/Overview.svelte";
@@ -55,7 +56,9 @@
       on<Intent>("navigate", () => api.takeIntent().then(follow)),
       on("core-ready", connect),
       on<string>("core-error", (e) => (app.startupError = e)),
+      on<UpdateView>("update", (u) => (app.update = u)),
     ];
+    api.updateStatus().then((u) => (app.update = u));
     api.status().then((s) => {
       if (s.ready) connect();
       else app.startupError = s.error;
@@ -90,6 +93,7 @@
   </header>
 
   <main>
+    <UpdateBanner />
     {#if app.startupError}
       <div class="card error">
         <strong>cswap could not open the account store.</strong>

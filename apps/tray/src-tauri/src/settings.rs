@@ -44,6 +44,9 @@ pub struct TraySettings {
     pub auto_switch_enabled: bool,
     /// Dashboard theme: one of [`THEME_CHOICES`]; `auto` follows the system.
     pub theme: String,
+    /// Check GitHub releases for a newer app on launch and every few hours
+    /// ([`crate::update`]).
+    pub check_for_updates: bool,
 }
 
 impl Default for TraySettings {
@@ -56,6 +59,7 @@ impl Default for TraySettings {
             refresh_interval: 60,
             auto_switch_enabled: false,
             theme: "auto".into(),
+            check_for_updates: true,
         }
     }
 }
@@ -114,6 +118,9 @@ impl TraySettings {
         }
         if let Some(v) = get_str("theme", &THEME_CHOICES) {
             out.theme = v;
+        }
+        if let Some(v) = get_bool("check_for_updates") {
+            out.check_for_updates = v;
         }
         out
     }
@@ -204,6 +211,7 @@ mod tests {
         assert_eq!(s.refresh_interval, 60);
         assert!(!s.auto_switch_enabled);
         assert_eq!(s.theme, "auto");
+        assert!(s.check_for_updates);
     }
 
     #[test]
@@ -281,6 +289,7 @@ mod tests {
         let mut s = TraySettings::default();
         s.set("theme", &json!("dark")).unwrap();
         s.set("refresh_interval", &json!(30)).unwrap();
+        s.set("check_for_updates", &json!(false)).unwrap();
         s.save(&env, &settings_path(&backup)).unwrap();
         assert_eq!(TraySettings::load(&settings_path(&backup)), s);
     }

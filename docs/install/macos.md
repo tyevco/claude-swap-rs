@@ -94,6 +94,10 @@ The app carries its own `cswap` at `/Applications/cswap.app/Contents/MacOS/cswap
 **Sign in to another account…** runs. That copy is not on your `PATH`; for the terminal, install
 the CLI as in step 1.
 
+The app updates itself: when a newer release is out it offers **Install & restart**, which
+replaces `cswap.app` where it is and relaunches it ([Updates](../use/tray.md#updates)). The CLI
+from step 1 is separate; update it with `cswap upgrade`.
+
 ### From source
 
 You need Xcode's command line tools (`xcode-select --install`), Rust, Node 24 and pnpm.

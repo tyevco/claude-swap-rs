@@ -32,6 +32,11 @@
 //! fails. The `.old` files are removed at the next upgrade, once the process
 //! that held them has exited.
 //!
+//! **Packaged copies** ([`packaged_install`]) are never replaced in place. The
+//! `cswap` inside the tray app (its macOS bundle or Windows install folder)
+//! is updated by the app, which updates itself; one in `/usr/bin` belongs to a
+//! `.deb` or `.rpm` and its package manager.
+//!
 //! **The background service.** After a successful upgrade (either route) an
 //! installed `cswap service` is handed to
 //! [`cswap_core::service::Service::after_upgrade`]: re-pointed when the
@@ -106,23 +111,33 @@ pub(crate) fn run(run: &Run) -> Result<u8, CommandError> {
     )
 }
 
-/// Whether `exe` was installed by the tray app's installer or a system package,
-/// which own the file: replacing it in place either fails (`/usr/bin`) or is
-/// undone by the next install. `Some(what installed it)`.
-pub(crate) fn packaged_install(env: &cswap_core::Env, exe: &Path) -> Option<&'static str> {
+/// Who installed a `cswap` that `cswap upgrade` must not replace in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Packaged {
+    /// The tray app's bundle (macOS) or install folder (Windows): the app
+    /// updates itself, and this copy with it.
+    App,
+    /// A `.deb` or `.rpm` in `/usr/bin`, which only the package manager writes.
+    SystemPackage,
+}
+
+/// Whether `exe` was installed by the tray app or a system package, which own
+/// the file: replacing it in place either fails (`/usr/bin`) or is undone by
+/// the next install.
+pub(crate) fn packaged_install(env: &cswap_core::Env, exe: &Path) -> Option<Packaged> {
     let text = exe.to_string_lossy();
     if text.contains(".app/Contents/MacOS/") {
-        return Some("the cswap app");
+        return Some(Packaged::App);
     }
     let parent = exe.parent()?;
     if parent == Path::new("/usr/bin") {
-        return Some("a system package (.deb or .rpm)");
+        return Some(Packaged::SystemPackage);
     }
     for var in ["LOCALAPPDATA", "ProgramFiles"] {
         if let Some(dir) = env.var_nonempty(var)
             && parent == Path::new(dir).join("cswap")
         {
-            return Some("the cswap app's Windows installer");
+            return Some(Packaged::App);
         }
     }
     None
@@ -139,12 +154,21 @@ pub(crate) fn upgrade(run: &Run, source: &Source) -> Result<u8, CommandError> {
         return fail("Could not find the running executable, so it cannot be replaced.");
     };
 
-    if let Some(how) = packaged_install(env, exe) {
-        return fail(&format!(
-            "This cswap came with {how}, which replaces it on every install. To upgrade, \
-             install the newer release instead:\n  {}",
-            crate::app::TRAY_DOWNLOAD
-        ));
+    match packaged_install(env, exe) {
+        Some(Packaged::App) => {
+            return fail(
+                "This cswap came with the cswap app, which updates itself and this copy with it: \
+                 open the app's Settings and choose Check for updates.",
+            );
+        }
+        Some(Packaged::SystemPackage) => {
+            return fail(&format!(
+                "This cswap came with a system package (.deb or .rpm), which only your package \
+                 manager replaces. To upgrade, install the newer package instead:\n  {}",
+                crate::app::TRAY_DOWNLOAD
+            ));
+        }
+        None => {}
     }
 
     if let Some(formula) = update_check::homebrew_formula(env, exe) {
@@ -809,10 +833,13 @@ mod tests {
         ] {
             let out = upgrade_with(&env, &exe, &latest(&server), Some(TARGET));
             assert_eq!(out.code, 1, "{}", exe.display());
-            assert!(out.err.contains("install the newer release"), "{}", out.err);
+            assert!(out.err.contains("Check for updates"), "{}", out.err);
         }
         assert!(server.paths().is_empty(), "nothing is downloaded");
-        assert!(packaged_install(&env, Path::new("/usr/bin/cswap")).is_some());
+        assert_eq!(
+            packaged_install(&env, Path::new("/usr/bin/cswap")),
+            Some(Packaged::SystemPackage)
+        );
         assert!(packaged_install(&env, &f.bin.join("cswap")).is_none());
     }
 

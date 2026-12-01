@@ -58,6 +58,11 @@ pub enum Action {
     OpenDocs,
     Minimize,
     BringToFront,
+    /// Check GitHub releases for a newer app now.
+    CheckForUpdates,
+    /// Install the update on offer and relaunch (or open the release page
+    /// where this copy cannot install it).
+    InstallUpdate,
 }
 
 impl Action {
@@ -101,6 +106,8 @@ impl Action {
             Action::OpenDocs => "open-docs".into(),
             Action::Minimize => "minimize".into(),
             Action::BringToFront => "bring-to-front".into(),
+            Action::CheckForUpdates => "check-for-updates".into(),
+            Action::InstallUpdate => "install-update".into(),
         }
     }
 
@@ -148,6 +155,8 @@ impl Action {
             ("open-docs", None) => Action::OpenDocs,
             ("minimize", None) => Action::Minimize,
             ("bring-to-front", None) => Action::BringToFront,
+            ("check-for-updates", None) => Action::CheckForUpdates,
+            ("install-update", None) => Action::InstallUpdate,
             _ => return None,
         })
     }
@@ -246,6 +255,8 @@ pub struct MenuInput<'a> {
     /// `format::parse_switch_history`'s entries.
     pub history: &'a [String],
     pub now: f64,
+    /// A newer release on offer: its version, and whether this copy installs it.
+    pub update: Option<(&'a str, bool)>,
 }
 
 const NO_ACCOUNTS: &str = "No managed accounts";
@@ -320,9 +331,25 @@ pub fn build(input: &MenuInput<'_>) -> Vec<Node> {
             Node::item("Show dashboard", Action::OpenDashboard)
         },
         Node::item("Refresh now", Action::RefreshNow),
+        update_item(input.update),
         Node::item("Quit", Action::Quit),
     ]);
     menu
+}
+
+/// "Check for updates…", or the update on offer.
+pub(crate) fn update_item(update: Option<(&str, bool)>) -> Node {
+    match update {
+        None => Node::item("Check for updates…", Action::CheckForUpdates),
+        Some((version, true)) => Node::item(
+            format!("Install cswap {version} and restart"),
+            Action::InstallUpdate,
+        ),
+        Some((version, false)) => Node::item(
+            format!("cswap {version} is available…"),
+            Action::InstallUpdate,
+        ),
+    }
 }
 
 /// The "Auto-switch accounts" check: the service running when it is
@@ -495,6 +522,7 @@ mod tests {
             window_visible: false,
             history,
             now: NOW,
+            update: None,
         }
     }
 
@@ -530,6 +558,7 @@ mod tests {
                 "Settings",
                 "Show dashboard",
                 "Refresh now",
+                "Check for updates…",
                 "Quit",
             ]
         );
@@ -611,9 +640,28 @@ mod tests {
             Action::OpenDocs,
             Action::Minimize,
             Action::BringToFront,
+            Action::CheckForUpdates,
+            Action::InstallUpdate,
         ] {
             assert_eq!(Action::parse(&a.id()), Some(a));
         }
+    }
+
+    #[test]
+    fn the_update_row_offers_what_this_copy_can_do() {
+        let s = TraySettings::default();
+        let mut inp = input(None, &s, &[], false);
+        inp.update = Some(("0.1.2", true));
+        let menu = build(&inp);
+        let n = menu.len();
+        assert_eq!(
+            menu[n - 2],
+            Node::item("Install cswap 0.1.2 and restart", Action::InstallUpdate)
+        );
+        assert_eq!(
+            update_item(Some(("0.1.2", false))),
+            Node::item("cswap 0.1.2 is available…", Action::InstallUpdate)
+        );
     }
 
     #[test]
