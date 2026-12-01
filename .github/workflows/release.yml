@@ -128,7 +128,12 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: from Cargo 1.100 the build-script OUT_DIR sits one level deeper
+      # (build/<pkg>/<hash>/out), so tauri-build 2.6's sidecar copy aims at
+      # target/<target>/release/build/cswap -- the CLI crate's build directory --
+      # and fails removing it (EISDIR on Linux, EPERM on macOS). Unpin once
+      # tauri-build follows the new layout.
+      - uses: dtolnay/rust-toolchain@1.99.1
         with:
           targets: ${{ matrix.target }}
       - name: Install the tray app's Linux libraries
@@ -149,9 +154,8 @@ jobs:
         working-directory: apps/tray
         run: pnpm install --frozen-lockfile
       # Tauri's externalBin wants the sidecar at binaries/cswap-<target>; it
-      # installs it as plain `cswap` beside `cswap-tray`. It is built in its own
-      # target dir: tauri-build copies the sidecar to target/<target>/release/cswap,
-      # and copying over the binary cargo left there fails (EPERM on macOS).
+      # installs it as plain `cswap` beside `cswap-tray`. Built in its own
+      # target dir so the app build's target dir holds only what Tauri puts there.
       - name: Build the cswap sidecar
         shell: bash
         run: |
