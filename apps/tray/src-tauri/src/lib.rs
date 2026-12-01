@@ -32,6 +32,8 @@ pub mod state;
 pub mod view;
 
 mod app;
+#[cfg(feature = "demo")]
+mod demo;
 #[cfg(test)]
 mod testkit;
 

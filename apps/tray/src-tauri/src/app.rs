@@ -15,7 +15,9 @@ use tauri::menu::{
 };
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WindowEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
+#[cfg(not(feature = "demo"))]
+use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_notification::NotificationExt;
 
 use crate::app_menu::{self, AppMenuInput, ServiceMenu};
@@ -26,7 +28,7 @@ use crate::state::{Core, LogEntry};
 use crate::view::{EngineView, SnapshotView};
 
 const TRAY_ID: &str = "cswap";
-const WINDOW: &str = "main";
+pub(crate) const WINDOW: &str = "main";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -98,7 +100,11 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first_view = launch::requested_view(&args);
     let shared = Arc::new(Shared::default());
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // A demo build runs beside a real install: it neither hands off to a
+    // running app nor registers a login item.
+    #[cfg(not(feature = "demo"))]
+    let builder = builder
         // First, so a second launch exits before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let args = argv.get(1..).unwrap_or_default();
@@ -108,11 +114,12 @@ pub fn run() {
                 show(app, intent(view));
             }
         }))
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
-        ))
+        ));
+    builder
+        .plugin(tauri_plugin_notification::init())
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             status,
@@ -203,7 +210,11 @@ fn shared<R: Runtime>(app: &AppHandle<R>) -> Arc<Shared> {
 /// start the worker threads. Runs on its own thread: opening blocks.
 fn start<R: Runtime>(app: AppHandle<R>) {
     let shared = shared(&app);
-    let core = match Core::open() {
+    #[cfg(feature = "demo")]
+    let opened = Core::open_demo();
+    #[cfg(not(feature = "demo"))]
+    let opened = Core::open();
+    let core = match opened {
         Ok(core) => core,
         Err(e) => {
             log::error!(target: "cswap::tray", "could not open the account store: {e}");
@@ -223,6 +234,27 @@ fn start<R: Runtime>(app: AppHandle<R>) {
     let _ = app.emit("core-ready", ());
     draw(&app, &core);
 
+    #[cfg(feature = "demo")]
+    if let Some(dir) = crate::demo::tour_dir(&std::env::args().collect::<Vec<_>>()) {
+        let a = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("cswap-demo-tour".into())
+            .spawn(move || {
+                crate::demo::run(
+                    &a,
+                    &dir,
+                    |app, view| show(app, view_intent(view)),
+                    |app, theme| {
+                        if let Ok(core) = app.state::<Arc<Shared>>().core() {
+                            let _ = core.update_settings(|s| {
+                                let _ = s.set("theme", &Value::from(theme));
+                            });
+                            changed(app, &core);
+                        }
+                    },
+                )
+            });
+    }
     let (a, c) = (app.clone(), core.clone());
     let _ = std::thread::Builder::new()
         .name("cswap-refresh".into())
@@ -410,7 +442,7 @@ fn draw<R: Runtime>(app: &AppHandle<R>, core: &Core) {
     let snap = core.cached_snapshot();
     let history = core.history();
     let auto = core.autoswitch_settings();
-    let start_at_login = app.autolaunch().is_enabled().unwrap_or(false);
+    let start_at_login = start_at_login(app);
     let svc = core.service_status();
     let service = (
         svc.as_ref().is_some_and(|s| s.installed),
@@ -778,8 +810,7 @@ fn handle_action<R: Runtime>(
             }
         }
         Action::ToggleStartAtLogin => {
-            if let Err(e) = set_start_at_login(app, !app.autolaunch().is_enabled().unwrap_or(false))
-            {
+            if let Err(e) = set_start_at_login(app, !start_at_login(app)) {
                 notify(app, "cswap", &e);
             }
         }
@@ -812,7 +843,18 @@ fn after_change<R: Runtime>(app: &AppHandle<R>, shared: &Shared, core: &Core) {
     shared.refresher.request(false);
 }
 
+/// Whether the app starts at login (never, in a demo build).
+fn start_at_login<R: Runtime>(app: &AppHandle<R>) -> bool {
+    if cfg!(feature = "demo") {
+        return false;
+    }
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
 fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
+    if cfg!(feature = "demo") {
+        return Err("Start at login is off in the demo build.".into());
+    }
     let launcher = app.autolaunch();
     let result = if enabled {
         launcher.enable()
@@ -942,7 +984,7 @@ fn settings_view<R: Runtime>(app: &AppHandle<R>, core: &Core) -> Value {
             "model": auto.model,
         },
         "strategies": cswap_core::settings::AUTOSWITCH_STRATEGIES,
-        "startAtLogin": app.autolaunch().is_enabled().unwrap_or(false),
+        "startAtLogin": start_at_login(app),
         "service": core.service_status().as_ref().map(crate::view::ServiceView::of),
         "logPath": core.log_path(),
     })

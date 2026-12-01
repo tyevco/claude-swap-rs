@@ -2,13 +2,15 @@
 //!
 //! Every function that touches the machine takes an [`Env`] instead of reading
 //! process state, so tests run against a sandboxed home, an in-memory Keychain
-//! and a fake clock without mutating globals. See `docs/architecture.md`.
+//! and a fake clock without mutating globals. See `docs/reference/architecture.md`.
 
 pub mod autoswitch;
 pub mod cache;
 pub mod claude_locks;
 pub mod clock;
 pub mod credentials;
+#[cfg(feature = "demo")]
+pub mod demo;
 pub mod env;
 pub mod error;
 pub mod fsutil;

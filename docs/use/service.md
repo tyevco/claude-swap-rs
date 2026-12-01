@@ -15,6 +15,12 @@ cswap service restart     # after `cswap config set autoswitch.*`
 cswap service uninstall   # stop it and remove it
 ```
 
+```text
+$ cswap service status
+Background service (launchd: io.github.tyevco.cswap.auto)
+  Not installed. `cswap service install` runs auto-switch at every login.
+```
+
 Every action takes `--json` (`status --json` prints the status object; the actions print
 `{"schemaVersion", "action", "status"}`).
 
@@ -39,6 +45,8 @@ The log holds `cswap auto --json` events, one per line, and is rotated to `.log.
   change a setting there; after `cswap config set autoswitch.*` run
   `cswap service restart`.
 - The tray app shows the service's status and decisions, notifies its switches, and
-  never runs its own engine while the service is installed ([tray.md](tray.md)).
+  never runs its own engine while the service is installed ([tray app](tray.md)).
 - On Linux a user systemd must be running (`systemctl --user`); WSL needs systemd
-  enabled. Without it `install` writes the unit and says how to enable it.
+  enabled. Without it `install` writes the unit and says how to enable it. A user unit runs
+  while you are logged in; for a machine with no session open, see
+  [lingering](../install/linux-generic.md#_3-run-auto-switch-in-the-background-optional).

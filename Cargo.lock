@@ -757,10 +757,14 @@ dependencies = [
 name = "cswap-tray"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "chrono",
  "cswap",
  "cswap-core",
  "log",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "tauri",
