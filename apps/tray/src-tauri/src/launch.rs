@@ -188,9 +188,42 @@ pub fn reveal_command(platform: Platform, target: &Path, is_file: bool) -> (Stri
     }
 }
 
+/// The command that opens `url` in the default browser.
+pub fn open_url_command(platform: Platform, url: &str) -> (String, Vec<String>) {
+    match platform {
+        Platform::MacOs => ("open".into(), vec![url.into()]),
+        // `start` would need cmd and its quoting; this opens the URL handler
+        // directly, without a console.
+        Platform::Windows => (
+            "rundll32".into(),
+            vec!["url.dll,FileProtocolHandler".into(), url.into()],
+        ),
+        _ => ("xdg-open".into(), vec![url.into()]),
+    }
+}
+
+/// A dashboard view's name as the frontend knows it, for a name from a menu
+/// action; `None` for an unknown one.
+pub fn view_name(name: &str) -> Option<&'static str> {
+    ["overview", "switch", "watch", "auto", "settings"]
+        .into_iter()
+        .find(|v| *v == name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn urls_and_view_names() {
+        assert_eq!(
+            open_url_command(Platform::Linux, "https://x"),
+            ("xdg-open".into(), vec!["https://x".to_string()])
+        );
+        assert_eq!(open_url_command(Platform::Windows, "u").0, "rundll32");
+        assert_eq!(view_name("settings"), Some("settings"));
+        assert_eq!(view_name("nope"), None);
+    }
 
     #[test]
     fn view_arguments() {

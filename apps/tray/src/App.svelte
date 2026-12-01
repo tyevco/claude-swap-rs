@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, on, type EngineView, type Intent, type SettingsView, type SnapshotView, type ViewName } from "./lib/api";
+  import { api, on, trayName, type EngineView, type Intent, type SettingsView, type SnapshotView, type ViewName } from "./lib/api";
   import Dialogs from "./lib/Dialogs.svelte";
   import { app, applyTheme, loadSettings, run, setEngine } from "./lib/store.svelte";
   import Auto from "./views/Auto.svelte";
@@ -24,6 +24,16 @@
     view = intent.view;
     if (intent.dialog === "add-token") app.dialog = { kind: "add-token" };
     if (intent.dialog === "remove" && intent.number) app.dialog = { kind: "remove", number: intent.number };
+  }
+
+  // Esc and Cmd/Ctrl+W hide the window to the tray (the app menu's
+  // Cmd/Ctrl+W does too). Esc closes an open dialog first.
+  function onKey(e: KeyboardEvent) {
+    const closeKey = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w";
+    if (closeKey || (e.key === "Escape" && !app.dialog && !e.defaultPrevented)) {
+      e.preventDefault();
+      api.hideWindow();
+    }
   }
 
   async function connect() {
@@ -69,10 +79,13 @@
           class:crit={engine.attention}
           title={engine.failure ?? engine.health}
         >
-          {engine.running ? (engine.dryRun ? "auto: dry-run" : "auto: live") : engine.enabled ? "auto: stopped" : "auto: off"}
+          {engine.host === "service"
+            ? engine.running ? "auto: service" : "auto: service stopped"
+            : engine.running ? (engine.dryRun ? "auto: dry-run" : "auto: live") : engine.enabled ? "auto: stopped" : "auto: off"}
         </span>
       {/if}
       <button class="ghost" title="Refresh usage" disabled={!app.ready || app.busy} onclick={() => run(async () => (app.snapshot = await api.refresh() ?? app.snapshot))}>↻</button>
+      <button class="ghost hide" title="Hide to the {trayName} (Esc, ⌘W / Ctrl+W). cswap keeps running there." onclick={() => api.hideWindow()}>Hide to {trayName}</button>
     </div>
   </header>
 
@@ -106,6 +119,7 @@
   <div class="toast card" class:error={app.toast.error} role="status">{app.toast.text}</div>
 {/if}
 <Dialogs />
+<svelte:window onkeydown={onKey} />
 
 <style>
   .shell {
@@ -143,6 +157,10 @@
     display: flex;
     gap: 6px;
     align-items: center;
+  }
+  .hide {
+    white-space: nowrap;
+    font-size: 12px;
   }
   main {
     flex: 1;

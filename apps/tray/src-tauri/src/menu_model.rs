@@ -1,8 +1,10 @@
 //! The tray menu as data: built from a snapshot and the settings, rendered by
-//! `tray.rs`. Ports `menubar.py`'s `rebuild_menu` and its submenus.
+//! `app.rs`. Ports `menubar.py`'s `rebuild_menu` and its submenus.
 //!
 //! Every clickable row carries an [`Action`], whose [`Action::id`] is the menu
-//! item id; [`Action::parse`] turns a click back into the action.
+//! item id; [`Action::parse`] turns a click back into the action. The
+//! dashboard's application menu ([`crate::app_menu`]) uses the same actions
+//! and nodes, so a click means the same thing from either menu.
 
 use cswap_core::models::AccountsSnapshot;
 
@@ -34,8 +36,28 @@ pub enum Action {
     Threshold(u32),
     ToggleStartAtLogin,
     OpenDashboard,
+    HideDashboard,
     RefreshNow,
     Quit,
+    /// Turn the background service on (install) or off (uninstall).
+    ToggleService,
+    ServiceInstall,
+    ServiceUninstall,
+    ServiceStart,
+    ServiceStop,
+    ServiceRestart,
+    /// Open the dashboard on a view (`overview`, `switch`, `watch`, `auto`, `settings`).
+    Navigate(String),
+    /// Set `autoswitch.strategy`.
+    Strategy(String),
+    /// One dry-run engine tick, shown in the Auto view.
+    RunCheckNow,
+    /// The Settings view (the app menu's Settings…; View ▸ Settings is
+    /// `Navigate("settings")`, kept apart so no menu holds one id twice).
+    OpenSettings,
+    OpenDocs,
+    Minimize,
+    BringToFront,
 }
 
 impl Action {
@@ -63,8 +85,22 @@ impl Action {
             Action::Threshold(p) => format!("threshold:{p}"),
             Action::ToggleStartAtLogin => "toggle-start-at-login".into(),
             Action::OpenDashboard => "open-dashboard".into(),
+            Action::HideDashboard => "hide-dashboard".into(),
             Action::RefreshNow => "refresh-now".into(),
             Action::Quit => "quit".into(),
+            Action::ToggleService => "toggle-service".into(),
+            Action::ServiceInstall => "service-install".into(),
+            Action::ServiceUninstall => "service-uninstall".into(),
+            Action::ServiceStart => "service-start".into(),
+            Action::ServiceStop => "service-stop".into(),
+            Action::ServiceRestart => "service-restart".into(),
+            Action::Navigate(v) => format!("navigate:{v}"),
+            Action::Strategy(s) => format!("strategy:{s}"),
+            Action::RunCheckNow => "run-check-now".into(),
+            Action::OpenSettings => "open-settings".into(),
+            Action::OpenDocs => "open-docs".into(),
+            Action::Minimize => "minimize".into(),
+            Action::BringToFront => "bring-to-front".into(),
         }
     }
 
@@ -96,8 +132,22 @@ impl Action {
             ("threshold", Some(p)) => Action::Threshold(p.parse().ok()?),
             ("toggle-start-at-login", None) => Action::ToggleStartAtLogin,
             ("open-dashboard", None) => Action::OpenDashboard,
+            ("hide-dashboard", None) => Action::HideDashboard,
             ("refresh-now", None) => Action::RefreshNow,
             ("quit", None) => Action::Quit,
+            ("toggle-service", None) => Action::ToggleService,
+            ("service-install", None) => Action::ServiceInstall,
+            ("service-uninstall", None) => Action::ServiceUninstall,
+            ("service-start", None) => Action::ServiceStart,
+            ("service-stop", None) => Action::ServiceStop,
+            ("service-restart", None) => Action::ServiceRestart,
+            ("navigate", Some(v)) => Action::Navigate(v),
+            ("strategy", Some(s)) => Action::Strategy(s),
+            ("run-check-now", None) => Action::RunCheckNow,
+            ("open-settings", None) => Action::OpenSettings,
+            ("open-docs", None) => Action::OpenDocs,
+            ("minimize", None) => Action::Minimize,
+            ("bring-to-front", None) => Action::BringToFront,
             _ => return None,
         })
     }
@@ -118,31 +168,61 @@ pub enum Node {
         label: String,
         children: Vec<Node>,
     },
+    /// A clickable row with a keyboard shortcut (`CmdOrCtrl+R`).
+    Shortcut {
+        label: String,
+        action: Action,
+        accel: &'static str,
+    },
+    /// A row the OS provides (Edit's Copy, macOS's Hide, ...).
+    Predefined(Predefined),
+}
+
+/// The OS-provided rows the application menu uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Predefined {
+    About,
+    Hide,
+    HideOthers,
+    ShowAll,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 impl Node {
-    fn item(label: impl Into<String>, action: Action) -> Node {
+    pub(crate) fn shortcut(label: impl Into<String>, action: Action, accel: &'static str) -> Node {
+        Node::Shortcut {
+            label: label.into(),
+            action,
+            accel,
+        }
+    }
+    pub(crate) fn item(label: impl Into<String>, action: Action) -> Node {
         Node::Item {
             label: label.into(),
             action: Some(action),
             checked: None,
         }
     }
-    fn check(label: impl Into<String>, action: Action, checked: bool) -> Node {
+    pub(crate) fn check(label: impl Into<String>, action: Action, checked: bool) -> Node {
         Node::Item {
             label: label.into(),
             action: Some(action),
             checked: Some(checked),
         }
     }
-    fn inert(label: impl Into<String>) -> Node {
+    pub(crate) fn inert(label: impl Into<String>) -> Node {
         Node::Item {
             label: label.into(),
             action: None,
             checked: None,
         }
     }
-    fn submenu(label: impl Into<String>, children: Vec<Node>) -> Node {
+    pub(crate) fn submenu(label: impl Into<String>, children: Vec<Node>) -> Node {
         Node::Submenu {
             label: label.into(),
             children,
@@ -159,6 +239,10 @@ pub struct MenuInput<'a> {
     /// The core `autoswitch.threshold`, for the checked threshold choice.
     pub threshold: f64,
     pub start_at_login: bool,
+    /// The background service: `(installed, running)`.
+    pub service: (bool, bool),
+    /// The dashboard window is shown.
+    pub window_visible: bool,
     /// `format::parse_switch_history`'s entries.
     pub history: &'a [String],
     pub now: f64,
@@ -170,8 +254,13 @@ const NO_ACCOUNTS: &str = "No managed accounts";
 pub fn build(input: &MenuInput<'_>) -> Vec<Node> {
     let accounts = input.snapshot.map(|s| s.accounts.as_slice()).unwrap_or(&[]);
     let (health, attention) = &input.health;
+    let restart = if input.service.0 {
+        Action::ServiceStart
+    } else {
+        Action::RestartEngine
+    };
     let mut menu = vec![if *attention {
-        Node::item(health.clone(), Action::RestartEngine)
+        Node::item(health.clone(), restart)
     } else {
         Node::inert(health.clone())
     }];
@@ -225,14 +314,28 @@ pub fn build(input: &MenuInput<'_>) -> Vec<Node> {
         history_menu(input.history),
         Node::Separator,
         settings_menu(input),
-        Node::item("Open dashboard…", Action::OpenDashboard),
+        if input.window_visible {
+            Node::item("Hide dashboard", Action::HideDashboard)
+        } else {
+            Node::item("Show dashboard", Action::OpenDashboard)
+        },
         Node::item("Refresh now", Action::RefreshNow),
         Node::item("Quit", Action::Quit),
     ]);
     menu
 }
 
-fn per_account(
+/// The "Auto-switch accounts" check: the service running when it is
+/// installed (it hosts the engine), else the app's own on/off choice.
+pub fn auto_switch_checked(s: &TraySettings, service: (bool, bool)) -> bool {
+    if service.0 {
+        service.1
+    } else {
+        s.auto_switch_enabled
+    }
+}
+
+pub(crate) fn per_account(
     accounts: &[cswap_core::models::AccountSnapshot],
     label: &str,
     row: impl Fn(&cswap_core::models::AccountSnapshot) -> Node,
@@ -328,7 +431,12 @@ fn settings_menu(input: &MenuInput<'_>) -> Node {
             Node::check(
                 "Auto-switch accounts",
                 Action::ToggleAutoSwitch,
-                s.auto_switch_enabled,
+                auto_switch_checked(s, input.service),
+            ),
+            Node::check(
+                "Run auto-switch as a background service",
+                Action::ToggleService,
+                input.service.0,
             ),
             Node::submenu("Auto-switch threshold", thresholds),
             Node::Separator,
@@ -352,8 +460,11 @@ mod tests {
         nodes
             .iter()
             .map(|n| match n {
-                Node::Item { label, .. } | Node::Submenu { label, .. } => label.clone(),
+                Node::Item { label, .. }
+                | Node::Submenu { label, .. }
+                | Node::Shortcut { label, .. } => label.clone(),
                 Node::Separator => "---".into(),
+                Node::Predefined(p) => format!("{p:?}"),
             })
             .collect()
     }
@@ -380,6 +491,8 @@ mod tests {
             health: ("Auto-switch off · no usage reading yet".into(), attention),
             threshold: 90.0,
             start_at_login: true,
+            service: (false, false),
+            window_visible: false,
             history,
             now: NOW,
         }
@@ -415,7 +528,7 @@ mod tests {
                 "Switch history",
                 "---",
                 "Settings",
-                "Open dashboard…",
+                "Show dashboard",
                 "Refresh now",
                 "Quit",
             ]
@@ -447,6 +560,60 @@ mod tests {
         ));
         assert_eq!(labels(&menu)[2], NO_ACCOUNTS);
         assert_eq!(labels(submenu(&menu, "Remove account")), [NO_ACCOUNTS]);
+    }
+
+    #[test]
+    fn the_service_host_changes_the_health_click_and_the_checks() {
+        let s = TraySettings::default();
+        let mut inp = input(None, &s, &[], true);
+        inp.service = (true, false);
+        inp.window_visible = true;
+        let menu = build(&inp);
+        assert!(matches!(
+            &menu[0],
+            Node::Item {
+                action: Some(Action::ServiceStart),
+                ..
+            }
+        ));
+        assert!(labels(&menu).contains(&"Hide dashboard".to_string()));
+        let settings = submenu(&menu, "Settings");
+        let check = |label: &str| {
+            settings.iter().find_map(|n| match n {
+                Node::Item {
+                    label: l, checked, ..
+                } if l == label => *checked,
+                _ => None,
+            })
+        };
+        assert_eq!(check("Run auto-switch as a background service"), Some(true));
+        assert_eq!(check("Auto-switch accounts"), Some(false));
+        inp.service = (true, true);
+        let menu = build(&inp);
+        let settings = submenu(&menu, "Settings");
+        assert!(settings.iter().any(|n| matches!(n, Node::Item { label, checked: Some(true), .. } if label == "Auto-switch accounts")));
+    }
+
+    #[test]
+    fn new_action_ids_round_trip() {
+        for a in [
+            Action::HideDashboard,
+            Action::ToggleService,
+            Action::ServiceInstall,
+            Action::ServiceUninstall,
+            Action::ServiceStart,
+            Action::ServiceStop,
+            Action::ServiceRestart,
+            Action::Navigate("auto".into()),
+            Action::Strategy("weekly-first".into()),
+            Action::RunCheckNow,
+            Action::OpenSettings,
+            Action::OpenDocs,
+            Action::Minimize,
+            Action::BringToFront,
+        ] {
+            assert_eq!(Action::parse(&a.id()), Some(a));
+        }
     }
 
     #[test]

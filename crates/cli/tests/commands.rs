@@ -1858,3 +1858,112 @@ mod auto {
         assert_eq!(h.data()["activeAccountNumber"], 3);
     }
 }
+
+mod service {
+    use super::*;
+    use cswap_core::service::{CmdOutput, Runner};
+    use std::sync::{Arc, Mutex};
+
+    /// systemctl that always succeeds and reports the unit active.
+    #[derive(Default)]
+    struct FakeSystemctl {
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Runner for FakeSystemctl {
+        fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, String> {
+            let line = format!("{program} {}", args.join(" "));
+            self.calls.lock().unwrap().push(line.clone());
+            let stdout = if line.contains(" show ") {
+                "ActiveState=active\nMainPID=321\n".into()
+            } else {
+                String::new()
+            };
+            Ok(CmdOutput {
+                code: 0,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    fn exe(h: &Home) -> PathBuf {
+        let bin = h.home().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("cswap");
+        std::fs::write(&exe, b"bin").unwrap();
+        exe
+    }
+
+    #[test]
+    fn status_when_not_installed() {
+        let h = Home::new();
+        let out = h.run(&["service", "status"]);
+        assert_eq!(out.code, 0, "{}", out.err);
+        assert!(
+            out.out
+                .contains("Background service (systemd: cswap-auto.service)")
+        );
+        assert!(out.out.contains("Not installed"));
+        let out = h.run(&["service", "--json"]);
+        let j = parse_json(&out.out);
+        assert_eq!(j["installed"], false);
+        assert_eq!(j["manager"], "systemd");
+    }
+
+    #[test]
+    fn install_prints_the_pinned_executable_and_status() {
+        let h = Home::new();
+        let exe = exe(&h);
+        let fake = Arc::new(FakeSystemctl::default());
+        let f = fake.clone();
+        let out = h.run_with(&["service", "install"], |c| {
+            c.exe = Some(exe.clone());
+            c.service_runner = f;
+        });
+        assert_eq!(out.code, 0, "{}", out.err);
+        assert!(
+            out.out.contains(&format!(
+                "Background service installed: {} auto --json",
+                exe.display()
+            )),
+            "{}",
+            out.out
+        );
+        assert!(out.out.contains("Running: yes (pid 321)"), "{}", out.out);
+        assert!(
+            fake.calls
+                .lock()
+                .unwrap()
+                .contains(&"systemctl --user enable cswap-auto.service".to_string())
+        );
+
+        let f = fake.clone();
+        let out = h.run_with(&["service", "uninstall", "--json"], |c| {
+            c.exe = Some(exe.clone());
+            c.service_runner = f;
+        });
+        let j = parse_json(&out.out);
+        assert_eq!(j["action"], "uninstall");
+        assert_eq!(j["removed"], true);
+        assert_eq!(j["status"]["installed"], false);
+    }
+
+    #[test]
+    fn start_without_install_is_a_handled_error() {
+        let h = Home::new();
+        let out = h.run(&["service", "start", "--json"]);
+        assert_eq!(out.code, 1);
+        let j = parse_json(&out.out);
+        assert_eq!(j["error"]["type"], "ServiceError");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_is_refused() {
+        let h = Home::new();
+        let out = h.run_with(&["service", "install"], |c| c.is_root = true);
+        assert_eq!(out.code, 1);
+        assert!(out.err.contains("not as root"), "{}", out.err);
+    }
+}

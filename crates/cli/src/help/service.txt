@@ -1,0 +1,29 @@
+usage: cswap service [-h] [--json] [--debug]
+                     [{install,uninstall,start,stop,restart,status}]
+
+Run auto-switch (cswap auto) as a background service that starts at login: a
+LaunchAgent on macOS, a systemd user unit on Linux, a scheduled task at logon
+on Windows. No root or admin rights are needed. With no action, shows its
+status.
+
+positional arguments:
+  {install,uninstall,start,stop,restart,status}
+               install: register it for this cswap and start it now;
+               uninstall: stop it and remove it; start, stop, restart: for
+               this session (a stopped service starts again at login);
+               status: installed? running? which cswap does it run?
+
+options:
+  -h, --help   show this help message and exit
+  --json       Emit machine-readable JSON to stdout
+  --debug      Enable debug logging
+
+Examples:
+  cswap service install       # start now and at every login
+  cswap service status        # pid, executable, log file
+  cswap service stop          # pause until the next login
+  cswap service uninstall
+
+The service runs `cswap auto --json` and shares settings.json with it. The tray
+app shows its status and decisions and never runs a second engine beside it.
+After `cswap upgrade` an installed service is restarted onto the new build.

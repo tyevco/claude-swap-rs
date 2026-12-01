@@ -10,10 +10,11 @@
 //! | [`settings`] | `tray_settings.json`, migrated once from the menu bar's file |
 //! | [`format`] | title, account rows, health row, switch history (pure) |
 //! | [`menu_model`] | the tray menu as data, and its click actions (pure) |
+//! | [`app_menu`] | the dashboard's application menu bar as data (pure) |
 //! | [`view`] | the dashboard's snapshot shape: lines, pace, ranked candidates (pure) |
 //! | [`engine`] | hosting the core engine on a thread; notifications from its events |
 //! | [`launch`] | launch arguments (`--dashboard`, `--watch`, `--auto`) and the `cswap login` terminal |
-//! | [`state`] | the state over one `Switcher` and every account operation (blocking) |
+//! | [`state`] | the state over one `Switcher`, every account operation, and the background service's hosting (blocking) |
 //! | `app` | the Tauri wiring: tray, worker threads, commands |
 //!
 //! Threads: the UI thread only renders. A refresh thread takes snapshots on the
@@ -21,6 +22,7 @@
 //! watches for switches made elsewhere once a second, the engine runs on its
 //! own thread, and every command runs on `spawn_blocking`.
 
+pub mod app_menu;
 pub mod engine;
 pub mod format;
 pub mod launch;

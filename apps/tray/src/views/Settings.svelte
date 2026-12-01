@@ -11,6 +11,13 @@
     history = await api.history().catch(() => []);
   });
 
+  async function toggleService(on: boolean) {
+    if (await run(() => api.serviceAction(on ? "install" : "uninstall"))) {
+      await loadSettings();
+      app.snapshot = (await api.snapshot()) ?? app.snapshot;
+    }
+  }
+
   async function set(key: string, value: unknown) {
     if (await run(() => api.setSetting(key, value))) {
       await loadSettings();
@@ -59,8 +66,10 @@
 
   <h2>Auto-switch</h2>
   <div class="card group">
-    <label class="row"><span>Auto-switch accounts <span class="muted">(runs while the tray runs)</span></span>
-      <input type="checkbox" checked={s.tray.auto_switch_enabled} onchange={(e) => set("tray.auto_switch_enabled", e.currentTarget.checked)} /></label>
+    <label class="row"><span>Auto-switch accounts <span class="muted">({s.service?.installed ? "the background service" : "runs while this app runs"})</span></span>
+      <input type="checkbox" checked={s.service?.installed ? s.service.running : s.tray.auto_switch_enabled} onchange={(e) => set("tray.auto_switch_enabled", e.currentTarget.checked)} /></label>
+    <label class="row"><span>Run auto-switch as a background service <span class="muted">(starts at login, without this app)</span></span>
+      <input type="checkbox" checked={!!s.service?.installed} disabled={app.busy} onchange={(e) => toggleService(e.currentTarget.checked)} /></label>
     <label class="row"><span>Threshold</span>
       <span class="choices">
         {#each [80, 90, 95, 98] as pct (pct)}

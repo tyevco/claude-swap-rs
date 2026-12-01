@@ -343,18 +343,23 @@ pub fn active_usage_age(snapshot: Option<&AccountsSnapshot>, now: f64) -> Option
 /// running, enabled with no engine (it failed to start or its thread ended),
 /// and usage that stopped being read. `attention` marks the state that needs
 /// a click (restart), so the caller wires the row and flags the title.
+///
+/// The row also names the engine's host: this app, or the background service
+/// (`cswap service`), where `auto_enabled` is "installed" and `engine_running`
+/// is the service running, and the click starts it.
 pub fn health_label(
     auto_enabled: bool,
     engine_running: bool,
+    service: bool,
     usage_age: Option<f64>,
     refresh_interval: u64,
 ) -> (String, bool) {
-    let (status, attention) = if !auto_enabled {
-        ("Auto-switch off", false)
-    } else if engine_running {
-        ("Auto-switch running", false)
-    } else {
-        ("⚠ Auto-switch stopped, click to restart", true)
+    let (status, attention) = match (service, auto_enabled, engine_running) {
+        (false, false, _) => ("Auto-switch off", false),
+        (false, true, true) => ("Auto-switch running in this app", false),
+        (false, true, false) => ("⚠ Auto-switch stopped, click to restart", true),
+        (true, _, true) => ("Auto-switch running as a background service", false),
+        (true, _, false) => ("⚠ Auto-switch service stopped, click to start", true),
     };
     let stale_after =
         ((STALE_REFRESH_INTERVALS * refresh_interval) as f64).max(STALE_USAGE_FLOOR_S);
@@ -589,14 +594,14 @@ mod tests {
     #[test]
     fn health_row_states() {
         assert_eq!(
-            health_label(false, false, None, 60),
+            health_label(false, false, false, None, 60),
             ("Auto-switch off · no usage reading yet".into(), false)
         );
         assert_eq!(
-            health_label(true, true, Some(30.0), 60).0,
-            "Auto-switch running · usage read just now"
+            health_label(true, true, false, Some(30.0), 60).0,
+            "Auto-switch running in this app · usage read just now"
         );
-        let (label, attention) = health_label(true, false, Some(3.0 * 3600.0), 60);
+        let (label, attention) = health_label(true, false, false, Some(3.0 * 3600.0), 60);
         assert!(attention);
         assert_eq!(
             label,
@@ -604,9 +609,16 @@ mod tests {
         );
         // The floor: 3 × 30 s would call a 10-minute reading stale.
         assert_eq!(
-            health_label(true, true, Some(600.0), 30).0,
-            "Auto-switch running · usage read 10m ago"
+            health_label(true, true, false, Some(600.0), 30).0,
+            "Auto-switch running in this app · usage read 10m ago"
         );
+        assert_eq!(
+            health_label(true, true, true, Some(30.0), 60).0,
+            "Auto-switch running as a background service · usage read just now"
+        );
+        let (label, attention) = health_label(true, false, true, None, 60);
+        assert!(attention);
+        assert!(label.starts_with("⚠ Auto-switch service stopped, click to start"));
     }
 
     #[test]

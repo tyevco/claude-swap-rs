@@ -45,6 +45,18 @@ export interface CandidateView {
   pct: number | null;
 }
 
+export interface ServiceView {
+  manager: string;
+  installed: boolean;
+  running: boolean;
+  state: string | null;
+  pid: number | null;
+  exe: string | null;
+  log: string;
+  version: string | null;
+  warnings: string[];
+}
+
 export interface EngineView {
   enabled: boolean;
   running: boolean;
@@ -52,7 +64,12 @@ export interface EngineView {
   failure: string | null;
   health: string;
   attention: boolean;
+  /** Who hosts the engine: this app, or the background service. */
+  host: "app" | "service";
+  service: ServiceView | null;
 }
+
+export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "restart";
 
 export interface SnapshotView {
   takenAt: number;
@@ -103,6 +120,7 @@ export interface SettingsView {
   strategies: string[];
   startAtLogin: boolean;
   logPath: string;
+  service: ServiceView | null;
 }
 
 export type PolicyField = "disabled" | "fallback" | "threshold" | "priority" | "alias";
@@ -128,7 +146,13 @@ export const api = {
   watchAuto: (open: boolean) => invoke<EngineView>("watch_auto", { open }),
   setAutoSwitch: (enabled: boolean, keepWatching: boolean) =>
     invoke<EngineView>("set_auto_switch", { enabled, keepWatching }),
+  hideWindow: () => invoke<void>("hide_window"),
+  serviceAction: (action: ServiceAction) => invoke<string>("service_action", { action }),
+  checkOnce: () => invoke<LogEntry[]>("check_once"),
 };
+
+/** "menu bar" on macOS, "tray" elsewhere. */
+export const trayName = navigator.userAgent.includes("Mac") ? "menu bar" : "tray";
 
 export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
   return listen<T>(event, (e) => handler(e.payload));

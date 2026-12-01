@@ -107,6 +107,7 @@ impl Run<'_> {
         match self.command {
             Command::Auto(args) => self.auto(args),
             Command::Upgrade => crate::upgrade::run(self),
+            Command::Service { action, json } => self.service(*action, *json),
             Command::Tui | Command::Watch => self.open_app(None),
             Command::Menubar { action, .. } => self.open_app(Some(*action)),
             Command::Config { json, action } => self.config(*json, action),

@@ -19,19 +19,23 @@ pub const TRAY_BUNDLE_ID: &str = "io.github.tyevco.cswap";
 /// Starts the app with one launch argument. The binaries use [`launch_tray`].
 pub type AppLauncher = fn(exe: Option<&Path>, arg: &str) -> io::Result<()>;
 
-/// The launch argument for a verb, or `None` with the message for the
-/// launchd-service actions, which the app's **Start at login** setting replaces.
+/// The launch argument for a verb, or the message for the old menu bar
+/// service flags, which `cswap service` (the auto-switch daemon) and the
+/// app's **Start at login** setting replace.
 pub fn launch_arg(verb: &str, action: Option<MenubarAction>) -> Result<&'static str, String> {
     match (verb, action) {
         ("watch", _) => Ok("--watch"),
         ("menubar", Some(MenubarAction::InstallService | MenubarAction::UninstallService)) => Err(
-            "The login service is now the tray app's Settings ▸ Start at login. \
-             Open the app with `cswap menubar` and toggle it there."
+            "The menu bar service is gone. To run auto-switch in the background at login, \
+             use `cswap service install` (or `cswap service uninstall`). To start the tray \
+             app at login, open it with `cswap menubar` and turn on Settings ▸ Start at login."
                 .into(),
         ),
-        ("menubar", Some(MenubarAction::ServiceStatus)) => {
-            Err("The tray app manages its own login item: see Settings ▸ Start at login.".into())
-        }
+        ("menubar", Some(MenubarAction::ServiceStatus)) => Err(
+            "The auto-switch background service: `cswap service status`. The tray app's own \
+             login item: Settings ▸ Start at login in the app."
+                .into(),
+        ),
         ("menubar", _) => Ok("--tray"),
         _ => Ok("--dashboard"),
     }

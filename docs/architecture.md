@@ -13,8 +13,8 @@ auto-switch) that this codebase reproduces.
 | Crate | Holds |
 |---|---|
 | `crates/core` (`cswap-core`) | Everything with account logic. Synchronous; no async runtime. |
-| `crates/cli` (`cswap`) | Ports `cli.py` and `logging_config.py`: argument parsing (`parse`), command behaviour and `main()`'s process setup (`commands`, `lib`; `tui`, `watch` and `menubar` open the tray app, `app`), `cswap upgrade` from GitHub releases or Homebrew (`upgrade`, ports `run_self_upgrade`), `cswap auto`'s event rendering and Ctrl-C/SIGTERM stop (`auto`, `signals`), the rotating log file (`logging`). Binaries `cswap` and `claude-swap`. |
-| `apps/tray` (`cswap-tray`) | Replaces `menubar.py`, `launch_agent.py`, `app_bundle.py` and `tui/`: the Tauri tray app and dashboard (Svelte frontend in `apps/tray/src`). Thin commands over `cswap-core`; hosts its auto-switch engine in-process. Module map in `src-tauri/src/lib.rs`; behaviour in [tray.md](tray.md). |
+| `crates/cli` (`cswap`) | Ports `cli.py` and `logging_config.py`: argument parsing (`parse`), command behaviour and `main()`'s process setup (`commands`, `lib`; `tui`, `watch` and `menubar` open the tray app, `app`), `cswap upgrade` from GitHub releases or Homebrew (`upgrade`, ports `run_self_upgrade`), `cswap auto`'s event rendering and Ctrl-C/SIGTERM stop (`auto`, `signals`), `cswap service` (`service`), the rotating log file (`logging`). Binaries `cswap` and `claude-swap`. |
+| `apps/tray` (`cswap-tray`) | Replaces `menubar.py`, `launch_agent.py`, `app_bundle.py` and `tui/`: the Tauri tray app and dashboard (Svelte frontend in `apps/tray/src`). Thin commands over `cswap-core`; hosts its auto-switch engine in-process, or shows the background service's when `cswap service` is installed. Module map in `src-tauri/src/lib.rs`; behaviour in [tray.md](tray.md). |
 
 ## Modules of `cswap-core`
 
@@ -52,6 +52,7 @@ auto-switch) that this codebase reproduces.
 | `snapshot_source` | `snapshot_source.py` | `SnapshotSource`: the dashboards' read path, one reconciled `AccountsSnapshot` per take (store-paced; a late older reading never replaces a newer one), plan refresh for store-only shells; `account_identity` |
 | `autoswitch` | `autoswitch.py` (`AutoSwitchEngine`) | The auto-switch engine: per-tick adaptive collection, triggers, cooldown and hysteresis, the strategies' rankings, the no-return bar, fallback accounts, the two-phase commit, freshening through the consume gate, quarantine and the health counters (`autoswitch_state.json` under its own lock), the event stream and `--once` outcomes, the loop. Rules: [auto-switch.md](auto-switch.md) |
 | `transfer` | `transfer.py` | `export` / `import` (envelope format 1: slim or `--full` credentials and config, `--account`, dead-token heal, `--force`), `import-usage` (another machine's `list --json` through `UsageStore::adopt`, `--hold`) |
+| `service` | `launch_agent.py` (its lessons, for a new daemon) | `cswap service`: the per-user background service running `cswap auto --json` (launchd LaunchAgent, systemd user unit, logon scheduled task through `conhost --headless`), its stamp, status and the upgrade re-point. Commands: [service.md](service.md) |
 | `migrations` | `migrations.py` | Run-once migrations recorded in `.migrations.json` (run by `Switcher::new`): the pre-0.19 macOS Keychain move from service `claude-code` to `claude-swap` |
 
 Every module of the Python version is ported.

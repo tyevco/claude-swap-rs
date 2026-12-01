@@ -32,6 +32,8 @@ Commands:
   QQQQQ swap <a> <b>               exchange two accounts' slot numbers
   QQQQQ move <a> <slot>            assign an account to a slot (swaps if taken)
   QQQQQ auto                       auto-switch when nearing rate limits
+  QQQQQ service install            run auto-switch in the background, from login
+  QQQQQ service status             is the background service running?
   QQQQQ config [set KEY VALUE]     show or change settings (settings.json)
   QQQQQ unclaimed [--purge ID]     list or drop stashed credential entries
   QQQQQ export <path>              export accounts

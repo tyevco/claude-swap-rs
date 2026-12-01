@@ -1,6 +1,15 @@
 //! The tray's state over one [`Switcher`]: the snapshot it shows, its
 //! settings, the hosted engine, the Auto view's event log, and every account
-//! operation the menu and the dashboard run. No Tauri types: `tray.rs` and
+//! operation the menu and the dashboard run.
+//!
+//! **Who hosts auto-switch.** While the background service (`cswap service`,
+//! [`cswap_core::service`]) is installed, it hosts the engine and the app
+//! never runs one of its own: the on/off choice starts and stops the service,
+//! the Auto view shows the service's decisions (read back from its JSON-lines
+//! log) instead of running a dry-run engine, and its switches, quarantines and
+//! exhaustion notify as the app's own engine's would. When the service is
+//! found running while the app's engine runs, the app's engine is stopped.
+//! Without the service, the engine runs in this app as before. No Tauri types: `tray.rs` and
 //! `commands.rs` call in here from worker threads.
 //!
 //! Every method may block (file locks, Keychain subprocesses, the network).
@@ -15,6 +24,7 @@ use std::time::{Instant, SystemTime};
 use cswap_core::autoswitch::{AutoSwitchEngine, AutoSwitchEvent, EventKind};
 use cswap_core::models::AccountsSnapshot;
 use cswap_core::printer::Printer;
+use cswap_core::service::{self, Runner, Service, ServiceStatus};
 use cswap_core::settings::{self as core_settings, AutoSwitchSettings};
 use cswap_core::snapshot_source::SnapshotSource;
 use cswap_core::switcher::console::Captured;
@@ -26,8 +36,9 @@ use serde_json::Value;
 use crate::engine::{self, ActiveMark, EngineHost, Factory, HostEvent, Notice};
 use crate::format::{self, ErrorThrottle};
 use crate::launch;
+use crate::menu_model::Action;
 use crate::settings::{self, TraySettings};
-use crate::view::{self, EngineView, SnapshotView};
+use crate::view::{self, EngineView, ServiceView, SnapshotView};
 
 /// `format::usage_log_key`: an account's last-logged (5h, 7d) figures.
 type UsageKey = (Option<f64>, Option<f64>);
@@ -126,7 +137,27 @@ pub struct Core {
     last_active: Mutex<Option<ActiveMark>>,
     config_mtime: Mutex<Option<SystemTime>>,
     started: Instant,
+    service_runner: Arc<dyn Runner>,
+    /// The background service as last checked.
+    service: Mutex<Option<ServiceStatus>>,
+    /// How far the service log has been read; `None` before the first read.
+    service_log: Mutex<Option<u64>>,
+    /// The `cswap` the service runs, when set (tests); otherwise found beside
+    /// the app or on `PATH`.
+    cli_override: Mutex<Option<PathBuf>>,
 }
+
+/// What a service check found.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ServiceCheck {
+    /// Installed, running or the pid changed.
+    pub changed: bool,
+    /// The service was found running and the app's own engine was stopped.
+    pub took_over: bool,
+}
+
+/// Bytes of an existing service log read back at the first look.
+const SERVICE_LOG_BACKFILL: u64 = 64 * 1024;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -158,7 +189,15 @@ impl Core {
         let (console, out, err) = Console::captured(Printer::default());
         let switcher = Switcher::new(env.clone(), console, false).map_err(|e| error_text(&e))?;
         cswap::logging::install(&env, &switcher.backup_dir, false);
-        Ok(Core::with_switcher(env, Arc::new(switcher), out, err, None))
+        let runner: Arc<dyn Runner> = Arc::new(service::SystemRunner::new(&env));
+        Ok(Core::with_switcher(
+            env,
+            Arc::new(switcher),
+            out,
+            err,
+            None,
+            runner,
+        ))
     }
 
     /// A core over `switcher`. `factory` builds engines; `None` builds the
@@ -169,6 +208,7 @@ impl Core {
         out: Captured,
         err: Captured,
         factory: Option<Factory>,
+        service_runner: Arc<dyn Runner>,
     ) -> Arc<Core> {
         let factory = factory.unwrap_or_else(|| {
             let sw = switcher.clone();
@@ -200,6 +240,10 @@ impl Core {
             last_active: Mutex::new(None),
             config_mtime: Mutex::new(None),
             started: Instant::now(),
+            service_runner,
+            service: Mutex::new(None),
+            service_log: Mutex::new(None),
+            cli_override: Mutex::new(None),
         })
     }
 
@@ -241,7 +285,17 @@ impl Core {
         core_settings::set_setting(&self.env, &self.switcher.backup_dir, key, value)
             .map_err(|e| error_text(&e))?;
         if key.starts_with("autoswitch.") {
-            self.engine.restart()?;
+            self.autoswitch_settings_changed()?;
+        }
+        Ok(())
+    }
+
+    /// Restart whatever hosts the engine, which reads its settings at start:
+    /// this app's engine, or a running background service.
+    pub fn autoswitch_settings_changed(&self) -> Result<(), String> {
+        self.engine.restart()?;
+        if self.service_status().is_some_and(|s| s.running) {
+            self.service()?.restart().map_err(|e| error_text(&e))?;
         }
         Ok(())
     }
@@ -252,6 +306,14 @@ impl Core {
     /// dry-run engine the Auto view runs is replaced either way.
     pub fn set_auto_switch(&self, enabled: bool, keep_watching: bool) -> Result<(), String> {
         self.update_settings(|s| s.auto_switch_enabled = enabled)?;
+        if self.service_hosts() {
+            let r = if enabled {
+                self.service_action(&Action::ServiceStart)
+            } else {
+                self.service_action(&Action::ServiceStop)
+            };
+            return r.map(drop);
+        }
         if enabled {
             self.push_log(LogEntry::note(
                 "— engine started: LIVE (will switch accounts) —",
@@ -270,6 +332,9 @@ impl Core {
 
     /// Start the live engine when auto-switch is on (launch, health-row restart).
     pub fn ensure_engine(&self) -> Result<(), String> {
+        if self.service_hosts() {
+            return Ok(());
+        }
         if self.settings().auto_switch_enabled {
             self.engine.start(false)
         } else {
@@ -281,7 +346,7 @@ impl Core {
     /// dry-run engine (opening a view never starts switching on its own) and
     /// closing stops it; a live engine is left alone.
     pub fn watch_auto(&self, open: bool) -> Result<(), String> {
-        if self.settings().auto_switch_enabled {
+        if self.settings().auto_switch_enabled || self.service_hosts() {
             return Ok(());
         }
         if open {
@@ -302,6 +367,20 @@ impl Core {
         let settings = self.settings();
         let live = status.running == Some(false);
         let (health, attention) = self.health();
+        let svc = self.service_status();
+        let service = svc.as_ref().map(ServiceView::of);
+        if let Some(svc) = svc.filter(|s| s.installed) {
+            return EngineView {
+                enabled: svc.running,
+                running: svc.running,
+                dry_run: false,
+                failure: None,
+                health,
+                attention,
+                host: "service",
+                service,
+            };
+        }
         EngineView {
             enabled: settings.auto_switch_enabled,
             running: status.running.is_some(),
@@ -309,19 +388,213 @@ impl Core {
             failure: status.failure,
             health,
             attention: attention && !live,
+            host: "app",
+            service,
         }
     }
 
     /// The menu's first row.
     pub fn health(&self) -> (String, bool) {
         let s = self.settings();
+        let age = format::active_usage_age(lock(&self.snapshot).as_ref(), self.now());
+        if let Some(svc) = self.service_status().filter(|s| s.installed) {
+            return format::health_label(true, svc.running, true, age, s.refresh_interval);
+        }
         let live = self.engine.status().running == Some(false);
-        format::health_label(
-            s.auto_switch_enabled,
-            live,
-            format::active_usage_age(lock(&self.snapshot).as_ref(), self.now()),
-            s.refresh_interval,
-        )
+        format::health_label(s.auto_switch_enabled, live, false, age, s.refresh_interval)
+    }
+
+    // -- background service ---------------------------------------------------
+
+    /// The service as last checked ([`Core::check_service`]).
+    pub fn service_status(&self) -> Option<ServiceStatus> {
+        lock(&self.service).clone()
+    }
+
+    /// Whether the background service hosts auto-switch (it is installed).
+    pub fn service_hosts(&self) -> bool {
+        lock(&self.service).as_ref().is_some_and(|s| s.installed)
+    }
+
+    fn service(&self) -> Result<Service<'_>, String> {
+        Service::new(&self.env, self.service_runner.as_ref()).map_err(|e| error_text(&e))
+    }
+
+    /// The `cswap` the service should run: beside this app, else on `PATH`.
+    pub fn cli_program(&self) -> Option<PathBuf> {
+        if let Some(p) = lock(&self.cli_override).clone() {
+            return Some(p);
+        }
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(PathBuf::from));
+        let program = PathBuf::from(launch::resolve_program(
+            exe_dir.as_deref(),
+            self.env.var("PATH"),
+            &self.env.home,
+            self.env.platform,
+        ));
+        (program.is_absolute() && program.is_file())
+            .then(|| service::resolve_program(&self.env, &program))
+    }
+
+    #[cfg(test)]
+    pub fn set_cli_program(&self, program: PathBuf) {
+        *lock(&self.cli_override) = Some(program);
+    }
+
+    /// Re-read the service's state. When it runs while this app's engine
+    /// runs, the app's engine is stopped (one engine per machine).
+    pub fn check_service(&self) -> ServiceCheck {
+        let Ok(svc) = self.service() else {
+            return ServiceCheck::default();
+        };
+        let status = svc.status(self.cli_program().as_deref());
+        let key = |s: &ServiceStatus| (s.installed, s.running, s.pid);
+        let changed = {
+            let mut last = lock(&self.service);
+            let changed = last.as_ref().map(key) != Some(key(&status));
+            *last = Some(status.clone());
+            changed
+        };
+        let mut took_over = false;
+        if status.installed && status.running && self.engine.status().running.is_some() {
+            self.engine.stop();
+            self.push_log(LogEntry::note(
+                "— the background service is running auto-switch; this app's engine stopped —",
+            ));
+            took_over = true;
+        }
+        ServiceCheck { changed, took_over }
+    }
+
+    /// Install, uninstall, start, stop or restart the background service.
+    /// The success message, for a toast or notification.
+    pub fn service_action(&self, action: &Action) -> Result<String, String> {
+        let svc = self.service()?;
+        let err = |e: cswap_core::Error| error_text(&e);
+        let msg = match action {
+            Action::ServiceInstall => {
+                let program = self.cli_program().ok_or_else(|| {
+                    "Couldn't find the cswap command-line tool beside the app or on PATH. \
+                     Install it, or run `cswap service install` in a terminal."
+                        .to_string()
+                })?;
+                svc.install(&program).map_err(err)?;
+                self.engine.stop();
+                self.update_settings(|s| s.auto_switch_enabled = true)?;
+                self.push_log(LogEntry::note(
+                    "— auto-switch moved to the background service —",
+                ));
+                format!(
+                    "Auto-switch now runs as a background service ({}), at every login.",
+                    program.display()
+                )
+            }
+            Action::ServiceUninstall => {
+                svc.uninstall().map_err(err)?;
+                *lock(&self.service_log) = None;
+                self.check_service();
+                self.ensure_engine()?;
+                if self.settings().auto_switch_enabled {
+                    "Background service removed; auto-switch runs in this app again.".into()
+                } else {
+                    "Background service removed.".into()
+                }
+            }
+            Action::ServiceStart => {
+                svc.start().map_err(err)?;
+                "Background service started.".into()
+            }
+            Action::ServiceStop => {
+                svc.stop().map_err(err)?;
+                "Background service stopped until the next login.".into()
+            }
+            Action::ServiceRestart => {
+                svc.restart().map_err(err)?;
+                "Background service restarted.".into()
+            }
+            other => return Err(format!("not a service action: {other:?}")),
+        };
+        self.check_service();
+        Ok(msg)
+    }
+
+    /// New events in the service's log: logged for the Auto view, and
+    /// notified like the app's own live engine's. The first read backfills
+    /// the log's tail without notifying.
+    pub fn drain_service_log(&self) -> Drained {
+        let mut out = Drained::default();
+        let Some(status) = self.service_status().filter(|s| s.installed) else {
+            return out;
+        };
+        let mut offset = lock(&self.service_log);
+        let first = offset.is_none();
+        let Some((events, next)) = read_service_events(&status.log, *offset) else {
+            return out;
+        };
+        *offset = Some(next);
+        drop(offset);
+        let now = self.started.elapsed().as_secs_f64();
+        for event in events {
+            let ev = HostEvent::Engine {
+                dry_run: false,
+                event,
+            };
+            let entry = LogEntry::of(&ev);
+            self.push_log(entry.clone());
+            if first {
+                continue;
+            }
+            out.entries.push(entry);
+            if matches!(
+                &ev,
+                HostEvent::Engine {
+                    event: AutoSwitchEvent {
+                        kind: EventKind::Switch { .. },
+                        ..
+                    },
+                    ..
+                }
+            ) {
+                out.switched = true;
+            }
+            if let Some(n) = engine::notice_for(&ev, &mut lock(&self.throttle), now) {
+                out.notices.push(n);
+            }
+        }
+        out
+    }
+
+    /// One dry-run engine tick: what auto-switch would do now. Its events go
+    /// to the Auto view's log and are returned.
+    pub fn check_once(&self) -> Vec<LogEntry> {
+        let events: Arc<Mutex<Vec<AutoSwitchEvent>>> = Arc::default();
+        let sink_events = events.clone();
+        let engine = AutoSwitchEngine::new(
+            self.switcher.clone(),
+            self.autoswitch_settings(),
+            Box::new(move |e: &AutoSwitchEvent| {
+                if let Ok(mut v) = sink_events.lock() {
+                    v.push(e.clone());
+                }
+            }),
+            true,
+            None,
+        );
+        let note = LogEntry::note("— one dry-run check —");
+        self.push_log(note.clone());
+        let mut entries = vec![note];
+        let _ = engine.tick();
+        for event in lock(&events).drain(..) {
+            let entry = LogEntry::of(&HostEvent::Engine {
+                dry_run: true,
+                event,
+            });
+            self.push_log(entry.clone());
+            entries.push(entry);
+        }
+        entries
     }
 
     fn push_log(&self, entry: LogEntry) {
@@ -394,7 +667,9 @@ impl Core {
     }
 
     fn refresh_inner(&self, full: bool) -> Result<(AccountsSnapshot, Option<Notice>), String> {
-        let store_only = self.engine.status().running.is_some() && !full;
+        let hosted = self.engine.status().running.is_some()
+            || self.service_status().is_some_and(|s| s.running);
+        let store_only = hosted && !full;
         let snap = self
             .source
             .take(full, store_only)
@@ -643,6 +918,44 @@ impl Core {
     }
 }
 
+/// Events in the service log from `offset` (`None`: the first look, which
+/// backfills the last [`SERVICE_LOG_BACKFILL`] bytes), and the offset after
+/// the last complete line. A log shorter than `offset` was rotated or
+/// truncated and is read from its start. Lines that are not event payloads
+/// (an error envelope, a panic message) are skipped.
+pub fn read_service_events(
+    path: &std::path::Path,
+    offset: Option<u64>,
+) -> Option<(Vec<AutoSwitchEvent>, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = match offset {
+        Some(o) if o <= len => o,
+        Some(_) => 0,
+        None => len.saturating_sub(SERVICE_LOG_BACKFILL),
+    };
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.take(len - start).read_to_end(&mut buf).ok()?;
+    let complete = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let mut text = String::from_utf8_lossy(&buf[..complete]).into_owned();
+    if offset.is_none() && start > 0 {
+        // The backfill starts mid-line.
+        text = text
+            .split_once('\n')
+            .map(|(_, rest)| rest.to_owned())
+            .unwrap_or_default();
+    }
+    let events = text
+        .lines()
+        .filter(|l| l.starts_with('{'))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| AutoSwitchEvent::from_json(&v))
+        .collect();
+    Some((events, start + complete as u64))
+}
+
 /// Drop ANSI colour sequences (the captured console's printer is colourless,
 /// but a styled line from elsewhere must not reach a notification raw).
 fn strip_ansi(text: &str) -> String {
@@ -671,8 +984,188 @@ mod tests {
         let backup = env.home.join(".claude-swap-backup");
         let switcher = Switcher::at(env.clone(), console, false, backup);
         let factory: Factory = Box::new(|_, _| Err("no engines in this test".into()));
-        let core = Core::with_switcher(env, Arc::new(switcher), out, err, Some(factory));
+        let core = Core::with_switcher(
+            env.clone(),
+            Arc::new(switcher),
+            out,
+            err,
+            Some(factory),
+            Arc::new(service::SystemRunner::new(&env)),
+        );
         (tmp, core)
+    }
+
+    /// systemctl that succeeds; the unit is active while `active` is set.
+    #[derive(Default)]
+    struct FakeSystemctl {
+        active: std::sync::atomic::AtomicBool,
+    }
+
+    impl Runner for FakeSystemctl {
+        fn run(&self, _program: &str, args: &[&str]) -> Result<service::CmdOutput, String> {
+            let stdout = if args.contains(&"show") && self.active.load(Ordering::SeqCst) {
+                "ActiveState=active\nMainPID=4321\n".to_string()
+            } else if args.contains(&"show") {
+                "ActiveState=inactive\nMainPID=0\n".to_string()
+            } else {
+                if args.contains(&"restart") || args.contains(&"start") {
+                    self.active.store(true, Ordering::SeqCst);
+                }
+                if args.contains(&"stop") || args.contains(&"--now") {
+                    self.active.store(false, Ordering::SeqCst);
+                }
+                String::new()
+            };
+            Ok(service::CmdOutput {
+                code: 0,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    /// A core whose engine factory hosts a fake that runs until stopped,
+    /// over a fake systemctl.
+    fn service_core() -> (tempfile::TempDir, Arc<Core>, Arc<FakeSystemctl>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env::sandbox(tmp.path(), Platform::Linux);
+        let (console, out, err) = Console::captured(Printer::default());
+        let backup = cswap_core::paths::backup_root(&env);
+        let switcher = Switcher::at(env.clone(), console, false, backup);
+        struct Idle(Mutex<bool>, std::sync::Condvar);
+        impl engine::Engine for Idle {
+            fn run_loop(&self) -> i32 {
+                let mut stopped = self.0.lock().unwrap();
+                while !*stopped {
+                    stopped = self.1.wait(stopped).unwrap();
+                }
+                0
+            }
+            fn stop(&self) {
+                *self.0.lock().unwrap() = true;
+                self.1.notify_all();
+            }
+        }
+        let factory: Factory = Box::new(|_, _| {
+            Ok(Arc::new(Idle(Mutex::new(false), std::sync::Condvar::new()))
+                as Arc<dyn engine::Engine>)
+        });
+        let fake = Arc::new(FakeSystemctl::default());
+        let core = Core::with_switcher(
+            env.clone(),
+            Arc::new(switcher),
+            out,
+            err,
+            Some(factory),
+            fake.clone(),
+        );
+        let bin = env.home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("cswap"), b"bin").unwrap();
+        core.set_cli_program(bin.join("cswap"));
+        (tmp, core, fake)
+    }
+
+    #[test]
+    fn installing_the_service_stops_the_app_engine_and_hands_over_the_switch() {
+        let (_tmp, core, fake) = service_core();
+        core.set_auto_switch(true, false).unwrap();
+        assert_eq!(core.engine.status().running, Some(false));
+        assert_eq!(core.engine_view().host, "app");
+
+        let msg = core.service_action(&Action::ServiceInstall).unwrap();
+        assert!(msg.contains("background service"), "{msg}");
+        assert_eq!(core.engine.status().running, None, "no second engine");
+        let ev = core.engine_view();
+        assert_eq!(ev.host, "service");
+        assert!(ev.running);
+        assert_eq!(ev.service.as_ref().and_then(|s| s.pid), Some(4321));
+        assert!(
+            core.health()
+                .0
+                .starts_with("Auto-switch running as a background service")
+        );
+        // The app never starts its own engine while the service hosts.
+        core.ensure_engine().unwrap();
+        core.watch_auto(true).unwrap();
+        assert_eq!(core.engine.status().running, None);
+
+        // The on/off choice drives the service.
+        core.set_auto_switch(false, false).unwrap();
+        assert!(!fake.active.load(Ordering::SeqCst));
+        let (label, attention) = core.health();
+        assert!(attention && label.contains("service stopped"), "{label}");
+
+        // Uninstalling hands auto-switch back to the app.
+        core.set_auto_switch(true, false).unwrap();
+        core.service_action(&Action::ServiceUninstall).unwrap();
+        assert_eq!(core.engine_view().host, "app");
+        assert_eq!(core.engine.status().running, Some(false));
+        core.engine.stop();
+    }
+
+    #[test]
+    fn a_running_service_takes_over_from_the_app_engine() {
+        let (_tmp, core, fake) = service_core();
+        core.set_auto_switch(true, false).unwrap();
+        // Installed elsewhere (`cswap service install`).
+        let unit = core
+            .env
+            .home
+            .join(".config/systemd/user/cswap-auto.service");
+        std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        std::fs::write(&unit, "ExecStart=\"/x/cswap\" auto --json\n").unwrap();
+        fake.active.store(true, Ordering::SeqCst);
+        let check = core.check_service();
+        assert!(check.changed && check.took_over);
+        assert_eq!(core.engine.status().running, None);
+        assert!(
+            core.log_entries()
+                .iter()
+                .any(|e| e.text.contains("engine stopped"))
+        );
+        assert!(!core.check_service().changed);
+    }
+
+    #[test]
+    fn service_log_events_are_logged_and_notified() {
+        let (_tmp, core, fake) = service_core();
+        core.service_action(&Action::ServiceInstall).unwrap();
+        let log = core.service_status().unwrap().log;
+        let line = |kind: &str, extra: &str| {
+            format!(
+                "{{\"schemaVersion\":1,\"event\":\"{kind}\",\"ts\":\"2026-01-01T00:00:00Z\"{extra}}}\n"
+            )
+        };
+        let old = line(
+            "switch",
+            r#","trigger":"proactive","from":null,"to":{"number":"1","email":"a@x.io"},"warnings":[],"dryRun":false"#,
+        );
+        std::fs::write(&log, format!("noise\n{old}")).unwrap();
+        // The first read backfills without notifying.
+        let d = core.drain_service_log();
+        assert!(d.notices.is_empty() && d.entries.is_empty());
+        assert!(core.log_entries().iter().any(|e| e.kind == "switch"));
+
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        write!(f, "{}", line("switch", r#","trigger":"at-limit","from":{"number":"1"},"to":{"number":"2","email":"b@x.io"},"warnings":[],"dryRun":false"#)).unwrap();
+        write!(f, "{{\"partial").unwrap();
+        let d = core.drain_service_log();
+        assert!(d.switched);
+        assert_eq!(d.notices.len(), 1);
+        assert_eq!(d.notices[0].title, "Auto-switched account");
+        assert_eq!(d.entries.len(), 1);
+        assert!(
+            core.drain_service_log().entries.is_empty(),
+            "partial line waits"
+        );
+
+        // A rotated (shorter) log is read from the start.
+        std::fs::write(&log, line("all-exhausted", r#","earliestResetAt":null"#)).unwrap();
+        let d = core.drain_service_log();
+        assert_eq!(d.notices[0].title, "All accounts exhausted");
+        let _ = fake;
     }
 
     #[test]

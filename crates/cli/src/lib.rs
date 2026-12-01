@@ -29,6 +29,7 @@ pub mod auto;
 pub mod commands;
 pub mod logging;
 pub mod parse;
+mod service;
 mod signals;
 mod upgrade;
 
@@ -76,6 +77,7 @@ impl From<cswap_core::Error> for CommandError {
             E::Switch(_) => "SwitchError",
             E::SignIn(_) => "SignInError",
             E::Transfer(_) => "TransferError",
+            E::Service(_) => "ServiceError",
             E::Io(_) => "OSError",
         };
         CommandError {
@@ -118,6 +120,9 @@ pub struct Context {
     pub auto_engine: auto::EngineFactory,
     /// Starts the tray app for `tui`, `watch` and `menubar` ([`app::launch_tray`]).
     pub launch_app: app::AppLauncher,
+    /// Runs launchctl / systemctl / schtasks for `cswap service` and the
+    /// upgrade's service restart. The real runner refuses a sandboxed `Env`.
+    pub service_runner: std::sync::Arc<dyn cswap_core::service::Runner>,
 }
 
 impl Context {
@@ -128,7 +133,6 @@ impl Context {
     pub fn new(env: Env, console: Console, prog: &str) -> Self {
         Context {
             cwd: env.home.clone(),
-            env,
             console,
             prog: prog.to_string(),
             stdin_tty: false,
@@ -141,6 +145,8 @@ impl Context {
             handle_signals: false,
             auto_engine: auto::real_engine,
             launch_app: app::no_launch,
+            service_runner: std::sync::Arc::new(cswap_core::service::SystemRunner::new(&env)),
+            env,
         }
     }
 
@@ -163,6 +169,7 @@ impl Context {
             handle_signals: true,
             auto_engine: auto::real_engine,
             launch_app: app::launch_tray,
+            service_runner: std::sync::Arc::new(cswap_core::service::SystemRunner::new(&env)),
             env,
         }
     }

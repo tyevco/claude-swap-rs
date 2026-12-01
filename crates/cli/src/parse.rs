@@ -77,6 +77,7 @@ const OWN_PARSER_VERBS: &[&str] = &[
     "fallback",
     "swap",
     "move",
+    "service",
 ];
 
 /// Rewrite a leading memorable verb into the equivalent legacy flag argv.
@@ -191,6 +192,34 @@ pub enum ConfigAction {
     Path,
 }
 
+/// `cswap service <action>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAction {
+    Install,
+    Uninstall,
+    Start,
+    Stop,
+    Restart,
+    Status,
+}
+
+/// The actions, as typed.
+pub const SERVICE_ACTIONS: &[&str] =
+    &["install", "uninstall", "start", "stop", "restart", "status"];
+
+impl ServiceAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServiceAction::Install => "install",
+            ServiceAction::Uninstall => "uninstall",
+            ServiceAction::Start => "start",
+            ServiceAction::Stop => "stop",
+            ServiceAction::Restart => "restart",
+            ServiceAction::Status => "status",
+        }
+    }
+}
+
 /// What `cswap menubar` does with the launchd service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenubarAction {
@@ -303,6 +332,11 @@ pub enum Command {
     },
     Upgrade,
     Purge,
+    /// `cswap service <action>`: the auto-switch background service.
+    Service {
+        action: ServiceAction,
+        json: bool,
+    },
 }
 
 impl Command {
@@ -338,6 +372,7 @@ impl Command {
             Command::Menubar { .. } => "menubar",
             Command::Upgrade => "upgrade",
             Command::Purge => "purge",
+            Command::Service { .. } => "service",
         }
     }
 
@@ -348,7 +383,8 @@ impl Command {
             | Command::Status { json }
             | Command::Switch { json, .. }
             | Command::SwitchTo { json, .. }
-            | Command::Config { json, .. } => *json,
+            | Command::Config { json, .. }
+            | Command::Service { json, .. } => *json,
             Command::Auto(args) => args.json,
             _ => false,
         }
@@ -386,6 +422,7 @@ pub fn parse(argv: &[String], prog: &str, interactive: bool) -> Result<Invocatio
             "fallback" => parse_fallback(rest),
             "swap" => parse_swap(rest, prog),
             "move" => parse_move(rest, prog),
+            "service" => parse_service(rest),
             _ => unreachable!("every verb in OWN_PARSER_VERBS has a parser"),
         };
     }
@@ -421,6 +458,7 @@ const ALIAS_HELP: &str = include_str!("help/alias.txt");
 const THRESHOLD_HELP: &str = include_str!("help/threshold.txt");
 const PRIORITY_HELP: &str = include_str!("help/priority.txt");
 const FALLBACK_HELP: &str = include_str!("help/fallback.txt");
+const SERVICE_HELP: &str = include_str!("help/service.txt");
 
 /// The placeholder program name in the `*.template.txt` help files. It is five
 /// characters, like `cswap`, so argparse wrapped the usage lines as for `cswap`;
@@ -1476,5 +1514,39 @@ fn parse_fallback(argv: &[String]) -> Result<Invocation, ParseExit> {
     Ok(Invocation {
         debug: m.get_flag("debug"),
         command: Command::Fallback(action),
+    })
+}
+
+fn parse_service(argv: &[String]) -> Result<Invocation, ParseExit> {
+    let cmd = with_debug(
+        base("service")
+            .arg(positional("action", "ACTION"))
+            .arg(flag("json")),
+    );
+    let parser = Parser::new("cswap service", SERVICE_HELP, cmd);
+    let m = parser.parse(argv)?;
+    let action = match string(&m, "action").as_deref() {
+        None => ServiceAction::Status,
+        Some("install") => ServiceAction::Install,
+        Some("uninstall") => ServiceAction::Uninstall,
+        Some("start") => ServiceAction::Start,
+        Some("stop") => ServiceAction::Stop,
+        Some("restart") => ServiceAction::Restart,
+        Some("status") => ServiceAction::Status,
+        Some(other) => {
+            let choices: Vec<String> = SERVICE_ACTIONS.iter().map(|c| py_str_repr(c)).collect();
+            return Err(parser.error(&format!(
+                "argument ACTION: invalid choice: {} (choose from {})",
+                py_str_repr(other),
+                choices.join(", ")
+            )));
+        }
+    };
+    Ok(Invocation {
+        debug: m.get_flag("debug"),
+        command: Command::Service {
+            action,
+            json: m.get_flag("json"),
+        },
     })
 }
