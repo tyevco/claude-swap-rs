@@ -1387,7 +1387,9 @@ mod tests {
         let status = svc.install(&program).unwrap();
         let plist = env
             .home
-            .join("Library/LaunchAgents/io.github.tyevco.cswap.auto.plist");
+            .join("Library")
+            .join("LaunchAgents")
+            .join("io.github.tyevco.cswap.auto.plist");
         assert!(plist.is_file());
         #[cfg(unix)]
         {
