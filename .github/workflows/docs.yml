@@ -4,10 +4,7 @@
 # The build fails on a dead link (VitePress's default), so a moved or
 # renamed page is caught in review.
 #
-# Deploying is off until the repository variable DOCS_DEPLOY is 'true' and
-# Settings > Pages > Source is "GitHub Actions". GitHub Pages on a private
-# repository needs a paid plan (Pro, Team or Enterprise); on a public one
-# it is free.
+# Deploys to GitHub Pages (source: GitHub Actions) on every push to main.
 name: Docs
 
 on:
@@ -51,14 +48,14 @@ jobs:
           cache-dependency-path: docs/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm docs:build
-      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DOCS_DEPLOY == 'true'
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs/.vitepress/dist
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DOCS_DEPLOY == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write
