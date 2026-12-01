@@ -753,6 +753,12 @@ impl Core {
             weekly_threshold: auto.weekly_threshold,
             strategy: auto.strategy.clone(),
             engine: self.engine_view(),
+            fallback: self
+                .switcher
+                .fallback_report(snap.active_number.as_deref())
+                .ok()
+                .flatten()
+                .map(|r| view::fallback_view(&r, snap, now)),
         }
     }
 

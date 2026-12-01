@@ -994,6 +994,228 @@ fn fallback_unset_without_an_account_is_a_usage_error() {
     assert_eq!(h.run(&["fallback", "--unset"]).code, 2);
 }
 
+/// 2026-01-01T00:00:00Z, the sandbox's fake clock.
+const T0: f64 = 1_767_225_600.0;
+
+fn history(h: &Home, ts: f64, from: Option<&str>, to: &str, to_fallback: bool, trigger: &str) {
+    let record = cswap_core::switch_history::SwitchRecord {
+        ts,
+        from: from.map(str::to_owned),
+        from_email: from.map(|n| format!("account-{n}@example.test")),
+        to: to.into(),
+        to_email: format!("account-{to}@example.test"),
+        trigger: trigger.into(),
+        from_fallback: !to_fallback && from.is_some(),
+        to_fallback,
+        detail: to_fallback.then(|| "#1 5h 96% (line 90%)".to_owned()),
+    };
+    cswap_core::switch_history::append(&h.env, &h.backup_root(), &record).unwrap();
+}
+
+fn live(h: &Home, email: &str) {
+    std::fs::write(
+        h.home().join(".claude.json"),
+        json!({"oauthAccount": {"emailAddress": email, "organizationUuid": "",
+            "organizationName": ""}})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn fallback_report_reads_the_switch_history() {
+    let h = Home::new();
+    h.fleet(3);
+    h.run(&["fallback", "3"]);
+    // Two hours on 3 earlier today, then back; on 3 again for the last 72m.
+    history(&h, T0 - 5.0 * 3600.0, Some("1"), "3", true, "proactive");
+    history(
+        &h,
+        T0 - 3.0 * 3600.0,
+        Some("3"),
+        "1",
+        false,
+        "fallback-return",
+    );
+    history(&h, T0 - 72.0 * 60.0, Some("1"), "3", true, "at-limit");
+    live(&h, "account-3@example.test");
+
+    let out = h.run(&["fallback", "--report", "--json"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    let r = parse_json(&out.out);
+    assert_eq!(r["schemaVersion"], 1);
+    assert_eq!(r["active"], true);
+    assert_eq!(r["activeAccountNumber"], 3);
+    assert_eq!(r["currentStintSeconds"], 72 * 60);
+    assert_eq!(r["last7dSeconds"], 2 * 3600 + 72 * 60);
+    assert_eq!(r["entries7d"], 2);
+    assert_eq!(r["lastEntry"]["trigger"], "at-limit");
+    assert_eq!(r["lastEntry"]["from"], 1);
+    assert_eq!(r["fallbackAccounts"], json!([3]));
+
+    let out = h.run(&["fallback", "--report"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(out.out.starts_with("Fallback usage:\n"), "{}", out.out);
+    assert!(
+        out.out
+            .contains("  Now:          on Account-3 (account-3@example.test) for 1h 12m\n"),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out.contains("  Last 7 days:  3h 12m in 2 entries\n"),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out
+            .contains("Account-1 -> Account-3 (account-3@example.test)  at-limit")
+    );
+    assert!(out.out.contains("#1 5h 96% (line 90%)"));
+
+    // status and list carry the summary.
+    let status = parse_json(&h.run(&["status", "--json"]).out);
+    assert_eq!(status["fallback"]["active"], true);
+    assert_eq!(status["fallback"]["last7dSeconds"], 2 * 3600 + 72 * 60);
+    assert_eq!(status["fallback"]["entries7d"], 2);
+}
+
+#[test]
+fn fallback_report_reset_starts_the_since_reset_totals() {
+    let h = Home::new();
+    h.fleet(3);
+    h.run(&["fallback", "3"]);
+    history(&h, T0 - 5.0 * 3600.0, Some("1"), "3", true, "proactive");
+    history(
+        &h,
+        T0 - 3.0 * 3600.0,
+        Some("3"),
+        "1",
+        false,
+        "fallback-return",
+    );
+    let r = parse_json(&h.run(&["fallback", "--report", "--json"]).out);
+    assert_eq!(r["sinceResetSeconds"], 2 * 3600);
+    assert_eq!(r["resetAt"], Value::Null);
+    let r = parse_json(&h.run(&["fallback", "--report", "--reset", "--json"]).out);
+    assert_eq!(r["sinceResetSeconds"], 0);
+    assert_eq!(r["entriesSinceReset"], 0);
+    assert_eq!(r["resetAt"], "2026-01-01T00:00:00Z");
+    // The rolling window is untouched.
+    assert_eq!(r["last7dSeconds"], 2 * 3600);
+}
+
+#[test]
+fn fallback_report_flags_are_checked() {
+    let h = Home::new();
+    assert_eq!(h.run(&["fallback", "3", "--report"]).code, 2);
+    assert_eq!(h.run(&["fallback", "--json"]).code, 2);
+    assert_eq!(h.run(&["fallback", "--reset"]).code, 2);
+}
+
+// ---------------------------------------------------------------------------
+// current
+
+#[test]
+fn current_prints_number_email_and_alias() {
+    let h = Home::new();
+    h.fleet(2);
+    live(&h, "account-2@example.test");
+    let out = h.run(&["current"]);
+    assert_eq!(
+        (out.code, out.out.as_str()),
+        (0, "2 account-2@example.test\n")
+    );
+    h.run(&["alias", "2", "bob"]);
+    assert_eq!(h.run(&["current"]).out, "2 account-2@example.test (bob)\n");
+    assert_eq!(h.run(&["current", "--field", "number"]).out, "2\n");
+    assert_eq!(
+        h.run(&["current", "--field", "email"]).out,
+        "account-2@example.test\n"
+    );
+    assert_eq!(h.run(&["current", "--field", "alias"]).out, "bob\n");
+    assert_eq!(h.run(&["current", "--field", "org-uuid"]).out, "\n");
+}
+
+#[test]
+fn current_json_shape() {
+    let h = Home::new();
+    h.fleet(2);
+    h.run(&["fallback", "2"]);
+    live(&h, "account-2@example.test");
+    let out = h.run(&["current", "--json"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        parse_json(&out.out),
+        json!({"schemaVersion": 1, "number": 2, "email": "account-2@example.test",
+            "alias": null, "organizationName": "", "organizationUuid": "",
+            "fallback": true, "managed": true})
+    );
+}
+
+#[test]
+fn current_unmanaged_login_prints_its_email() {
+    let h = Home::new();
+    h.fleet(1);
+    live(&h, "stranger@example.test");
+    let out = h.run(&["current"]);
+    assert_eq!((out.code, out.out.as_str()), (0, "stranger@example.test\n"));
+    let j = parse_json(&h.run(&["current", "--json"]).out);
+    assert_eq!(j["managed"], false);
+    assert_eq!(j["number"], Value::Null);
+    assert_eq!(j["email"], "stranger@example.test");
+    assert_eq!(h.run(&["current", "--field", "number"]).out, "\n");
+}
+
+#[test]
+fn current_with_no_login_exits_1() {
+    let h = Home::new();
+    let out = h.run(&["current"]);
+    assert_eq!(out.code, 1);
+    assert!(out.out.is_empty());
+    assert_eq!(out.err, "Error: No active Claude account\n");
+    let out = h.run(&["current", "--json"]);
+    assert_eq!(out.code, 1);
+    let j = parse_json(&out.out);
+    assert_eq!(j["error"]["type"], "NoActiveAccountError");
+    assert_eq!(j["schemaVersion"], 1);
+}
+
+#[test]
+fn current_takes_no_lock_and_writes_nothing() {
+    let h = Home::new();
+    h.fleet(2);
+    live(&h, "account-1@example.test");
+    // Hold cswap's account lock: current must not wait on it.
+    let lock = cswap_core::locking::FileLock::hold(
+        &h.env,
+        &h.backup_root().join(".lock"),
+        std::time::Duration::from_secs(1),
+    )
+    .unwrap();
+    let before = h.sequence_bytes();
+    let started = std::time::Instant::now();
+    let out = h.run(&["current"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(h.sequence_bytes(), before);
+    assert!(!h.backup_root().join("logs").exists());
+    drop(lock);
+}
+
+#[test]
+fn current_rejects_a_bad_field_and_json_with_field() {
+    let h = Home::new();
+    let out = h.run(&["current", "--field", "nope"]);
+    assert_eq!(out.code, 2);
+    assert!(
+        out.err.contains("argument --field: invalid choice: 'nope'"),
+        "{}",
+        out.err
+    );
+    assert_eq!(h.run(&["current", "--json", "--field", "email"]).code, 2);
+}
+
 // ---------------------------------------------------------------------------
 // swap / move
 
@@ -1036,7 +1258,7 @@ fn swap_with_nothing_managed_is_a_handled_error() {
 // ---------------------------------------------------------------------------
 // config (test_config_cli.py)
 
-const ALL_KEYS: [&str; 16] = [
+const ALL_KEYS: [&str; 17] = [
     "autoswitch.threshold",
     "autoswitch.weeklyThreshold",
     "autoswitch.intervalSeconds",
@@ -1046,6 +1268,7 @@ const ALL_KEYS: [&str; 16] = [
     "autoswitch.includeApiKeyAccounts",
     "autoswitch.unhealthyTicks",
     "autoswitch.model",
+    "autoswitch.fallbackReturnPct",
     "ui.theme",
     "ui.orgTag",
     "run.shareHistory",
@@ -1063,7 +1286,33 @@ fn config_lists_all_keys_as_defaults() {
     for key in ALL_KEYS {
         assert!(out.out.contains(key), "{key}");
     }
-    assert_eq!(out.out.matches("(default)").count(), 16);
+    assert_eq!(out.out.matches("(default)").count(), 17);
+}
+
+#[test]
+fn config_sets_and_bounds_fallback_return_pct() {
+    let h = Home::new();
+    assert_eq!(
+        h.run(&["config", "set", "autoswitch.fallbackReturnPct", "0"])
+            .code,
+        0
+    );
+    assert_eq!(
+        cswap_core::settings::load_settings(&h.backup_root()).fallback_return_pct,
+        Some(0.0)
+    );
+    let out = h.run(&["config", "set", "autoswitch.fallbackReturnPct", "60"]);
+    assert_eq!(out.code, 1);
+    assert!(out.err.contains("must be between 0 and 50"), "{}", out.err);
+    assert_eq!(
+        h.run(&["config", "unset", "autoswitch.fallbackReturnPct"])
+            .code,
+        0
+    );
+    assert_eq!(
+        cswap_core::settings::load_settings(&h.backup_root()).fallback_return_pct,
+        None
+    );
 }
 
 #[test]
@@ -1093,11 +1342,12 @@ fn config_json_list() {
     assert_eq!(payload["schemaVersion"], 1);
     assert!(payload["path"].as_str().unwrap().ends_with("settings.json"));
     let settings = payload["settings"].as_array().unwrap();
-    assert_eq!(settings.len(), 16);
+    assert_eq!(settings.len(), 17);
     let by_key = |k: &str| settings.iter().find(|e| e["key"] == k).unwrap().clone();
     assert_eq!(by_key("autoswitch.threshold")["value"], json!(90.0));
     assert_eq!(by_key("autoswitch.threshold")["isSet"], false);
     assert_eq!(by_key("autoswitch.weeklyThreshold")["value"], Value::Null);
+    assert_eq!(by_key("autoswitch.fallbackReturnPct")["value"], Value::Null);
     assert_eq!(by_key("autoswitch.includeApiKeyAccounts")["value"], false);
     assert_eq!(by_key("updates.check")["value"], true);
     assert_eq!(payload["unrecognized"], json!([]));

@@ -6,6 +6,7 @@ Commands:
   claude-swap help                       show this help
   claude-swap list                       list managed accounts
   claude-swap status                     show current account
+  claude-swap current [--field F]        print the active account (for scripts)
   claude-swap switch                     rotate to the next account
   claude-swap switch <num|email>         switch to a specific account
   claude-swap add                        add the account Claude Code is signed in as
@@ -21,6 +22,7 @@ Commands:
   claude-swap priority <num|email> <tier>  set priority (higher first; default 0)
   claude-swap priority                   list account priorities
   claude-swap fallback [num|email]       mark a fallback account (bare: list; --unset clears)
+  claude-swap fallback --report          time spent on fallback accounts, and why
   claude-swap run <num|email> [-- ...]   run as an account, this terminal only
   claude-swap run                        run the current dir's mapped account
   claude-swap map <num|email> [path]     map a directory to an account

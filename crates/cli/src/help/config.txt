@@ -27,6 +27,7 @@ Keys:
   autoswitch.includeApiKeyAccounts  Allow rotating onto managed API-key accounts (bill per token) (default false)
   autoswitch.unhealthyTicks         Consecutive failed polls before an account is unhealthy (default 3)
   autoswitch.model                  Also switch on these models' weekly limits (e.g. Fable, Fable,Opus, or all) (default (none))
+  autoswitch.fallbackReturnPct      Room a primary needs under its lines to leave a fallback account (unset: hysteresisPct) (default (none))
   ui.theme                          Color theme; auto follows the terminal background (default auto)
   ui.orgTag                         Show the [org] tag beside accounts; auto only where accounts share an email (default auto)
   run.shareHistory                  cswap run shares one chat history across accounts (default true)

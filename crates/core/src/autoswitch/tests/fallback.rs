@@ -129,6 +129,102 @@ fn a_primary_without_hysteresis_room_is_not_a_return() {
     }
 }
 
+/// Accounts 1-2 primary, 3 fallback and active, with `fallbackReturnPct`.
+fn fleet_returning_at(strategy: &str, pct: Option<f64>) -> EngineHarness {
+    let h = EngineHarness::with(|s| {
+        s.strategy = strategy.into();
+        s.fallback_return_pct = pct;
+    });
+    h.seed(1, "a@example.com");
+    h.seed(2, "b@example.com");
+    h.seed(3, "c@example.com");
+    h.mark_fallback(3);
+    h.make_live("c@example.com", 3);
+    h
+}
+
+#[test]
+fn fallback_return_pct_unset_keeps_the_hysteresis_margin() {
+    for strategy in STRATEGIES {
+        // 85% under a 90 line, margin 10: no return.
+        let h = fleet_returning_at(strategy, None);
+        h.tick_with_usage(&[
+            ("1", U::pct(85.0)),
+            ("2", U::pct(95.0)),
+            ("3", U::pct(20.0)),
+        ]);
+        assert_eq!(h.reasons(), vec!["staying-on-fallback"], "{strategy}");
+        // 79%: 11 points of room, past the margin.
+        let h = fleet_returning_at(strategy, None);
+        assert_eq!(
+            h.tick_with_usage(&[
+                ("1", U::pct(79.0)),
+                ("2", U::pct(95.0)),
+                ("3", U::pct(20.0)),
+            ]),
+            TickOutcome::Switched,
+            "{strategy}"
+        );
+        assert_eq!(last_switch(&h), Some(("fallback-return".into(), 1)));
+    }
+}
+
+#[test]
+fn fallback_return_pct_zero_takes_any_primary_below_its_lines() {
+    for strategy in STRATEGIES {
+        let h = fleet_returning_at(strategy, Some(0.0));
+        assert_eq!(
+            h.tick_with_usage(&[
+                ("1", U::pct(89.0)),
+                ("2", U::pct(95.0)),
+                ("3", U::pct(20.0)),
+            ]),
+            TickOutcome::Switched,
+            "{strategy}: {:?}",
+            h.events()
+        );
+        assert_eq!(
+            last_switch(&h),
+            Some(("fallback-return".into(), 1)),
+            "{strategy}"
+        );
+        // At its line is not below it.
+        let h = fleet_returning_at(strategy, Some(0.0));
+        h.tick_with_usage(&[
+            ("1", U::pct(90.0)),
+            ("2", U::pct(95.0)),
+            ("3", U::pct(20.0)),
+        ]);
+        assert_eq!(h.reasons(), vec!["staying-on-fallback"], "{strategy}");
+    }
+}
+
+#[test]
+fn fallback_return_pct_wider_than_the_margin_waits_longer() {
+    for strategy in STRATEGIES {
+        let h = fleet_returning_at(strategy, Some(30.0));
+        // 25 points of room: enough for the hysteresis margin, not for 30.
+        h.tick_with_usage(&[
+            ("1", U::pct(65.0)),
+            ("2", U::pct(95.0)),
+            ("3", U::pct(20.0)),
+        ]);
+        assert_eq!(h.reasons(), vec!["staying-on-fallback"], "{strategy}");
+    }
+}
+
+#[test]
+fn fallback_return_margin_defaults_to_the_hysteresis_margin() {
+    let s = crate::settings::AutoSwitchSettings {
+        fallback_return_pct: Some(0.0),
+        ..Default::default()
+    };
+    assert_eq!(s.fallback_return_margin(), 0.0);
+    assert_eq!(s.hysteresis_pct, 10.0);
+    let d = crate::settings::AutoSwitchSettings::default();
+    assert_eq!(d.fallback_return_margin(), d.hysteresis_pct);
+}
+
 #[test]
 fn team_recovers_and_returns_only_after_the_cooldown() {
     for strategy in STRATEGIES {
@@ -603,4 +699,46 @@ fn the_staying_reason_is_in_the_json_stream() {
     assert_eq!(payload["event"], "no-switch");
     assert_eq!(payload["reason"], "staying-on-fallback");
     assert_eq!(payload["schemaVersion"], 1);
+}
+
+#[test]
+fn the_switch_history_records_the_entry_and_the_return() {
+    let h = fleet("best", 1);
+    h.tick_with_usage(&[
+        ("1", U::pct(95.0)),
+        ("2", U::pct(100.0)),
+        ("3", U::pct(10.0)),
+    ]);
+    assert_eq!(h.active_number(), Some(3));
+    let records = crate::switch_history::read(&h.sw.backup_dir);
+    assert_eq!(records.len(), 1);
+    let entry = &records[0];
+    assert_eq!((entry.from.as_deref(), entry.to.as_str()), (Some("1"), "3"));
+    assert_eq!(entry.trigger, "proactive");
+    assert!(entry.to_fallback && !entry.from_fallback);
+    assert_eq!(
+        entry.detail.as_deref(),
+        Some("#1 5h 95% (line 90%), #2 5h 100% (line 90%)")
+    );
+
+    // An hour on the fallback, then the team recovers.
+    h.advance(3600.0);
+    let report = h.sw.current_fallback_report().unwrap().unwrap();
+    assert!(report.active);
+    assert_eq!(report.current_stint_seconds(h.sw.now()), Some(3600.0));
+    h.tick_with_usage(&[
+        ("1", U::pct(20.0)),
+        ("2", U::pct(30.0)),
+        ("3", U::pct(15.0)),
+    ]);
+    assert_eq!(h.active_number(), Some(1));
+    let records = crate::switch_history::read(&h.sw.backup_dir);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].trigger, "fallback-return");
+    assert!(records[1].from_fallback && !records[1].to_fallback);
+    assert_eq!(records[1].detail, None);
+    let report = h.sw.current_fallback_report().unwrap().unwrap();
+    assert!(!report.active);
+    assert_eq!(report.last7d_seconds, 3600.0);
+    assert_eq!(report.entries7d, 1);
 }

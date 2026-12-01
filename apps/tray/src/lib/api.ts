@@ -71,6 +71,14 @@ export interface EngineView {
 
 export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "restart";
 
+/** Time on fallback accounts (Overview card); null while none is marked. */
+export interface FallbackView {
+  active: boolean;
+  text: string;
+  entries7d: number;
+  lastEntry: string | null;
+}
+
 export interface SnapshotView {
   takenAt: number;
   activeNumber: string | null;
@@ -80,6 +88,7 @@ export interface SnapshotView {
   weeklyThreshold: number | null;
   strategy: string;
   engine: EngineView;
+  fallback: FallbackView | null;
 }
 
 export interface LogEntry {

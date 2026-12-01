@@ -1,0 +1,18 @@
+usage: cswap current [-h] [--json] [--field FIELD] [--debug]
+
+Print the account Claude Code is signed in as, for scripts: "<number> <email>",
+with " (<alias>)" when it has one. An account cswap does not manage prints its
+email alone. Exits 1 when Claude Code has no login. Reads only cswap's account
+list and Claude Code's config: no network, no locks.
+
+options:
+  -h, --help     show this help message and exit
+  --json         Emit machine-readable JSON to stdout
+  --field FIELD  Print only this value: number, email, alias, org or org-uuid
+                 (empty when the account has none)
+  --debug        Enable debug logging
+
+Examples:
+  cswap current                 # 2 bob@example.com (bob)
+  cswap current --field email   # bob@example.com
+  cswap current --json          # number, email, alias, organization, fallback

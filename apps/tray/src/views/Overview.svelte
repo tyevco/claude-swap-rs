@@ -17,6 +17,13 @@
     <button class="primary" onclick={() => (app.dialog = { kind: "add" })}>Add account…</button>
   </div>
 {:else}
+  {#if app.snapshot.fallback}
+    {@const fb = app.snapshot.fallback}
+    <div class="fallback card" class:on={fb.active}>
+      <span>{fb.text}</span>
+      {#if fb.lastEntry}<span class="muted small">{fb.lastEntry}</span>{/if}
+    </div>
+  {/if}
   {#if active}
     <AccountCard a={active}>
       {#snippet actions()}
@@ -53,6 +60,18 @@
   .editor {
     margin-top: -1px;
     overflow: hidden;
+  }
+  .fallback {
+    display: grid;
+    gap: 2px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  .fallback.on {
+    border-color: var(--warn);
+  }
+  .small {
+    font-size: 0.85em;
   }
   .empty {
     padding: 24px;

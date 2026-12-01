@@ -1478,6 +1478,7 @@ impl AutoSwitchEngine {
                 thresholds: ctx.thresholds,
                 policies: ctx.policies,
                 verified: true,
+                margin: ctx.settings.hysteresis_pct,
             });
             return (ordered, true, None);
         }
@@ -1569,6 +1570,7 @@ impl AutoSwitchEngine {
                 thresholds: ctx.thresholds,
                 policies: ctx.policies,
                 verified,
+                margin: ctx.settings.fallback_return_margin(),
             })
         };
         let mut snap = snap;
@@ -1764,6 +1766,7 @@ impl AutoSwitchEngine {
                     &email,
                     ctx.trigger,
                     left,
+                    None,
                 )?));
             }
             match self.freshen_target(num, &email)? {
@@ -1774,11 +1777,13 @@ impl AutoSwitchEngine {
                 "transient" => transient = true,
                 "skip-live-session" | "skip-live-login" => {}
                 "ok" => {
+                    let detail = self.fallback_entry_detail(ctx, snap, num)?;
                     return Ok(Attempt::Done(self.perform(
                         num,
                         &email,
                         ctx.trigger,
                         left,
+                        detail,
                     )?));
                 }
                 status => {
@@ -1815,12 +1820,47 @@ impl AutoSwitchEngine {
         TickOutcome::NoAction
     }
 
+    /// Why a move onto a fallback account from a primary was forced, for
+    /// the switch history: each primary's binding window against its own
+    /// line ("#1 5h 96% (line 90%), #2 usage unknown"). `None` for any other
+    /// move.
+    fn fallback_entry_detail(
+        &self,
+        ctx: &TickCtx<'_>,
+        snap: &Snap,
+        target: &str,
+    ) -> Result<Option<String>> {
+        if !self.switcher.is_account_fallback(target)?
+            || self.switcher.is_account_fallback(ctx.current)?
+        {
+            return Ok(None);
+        }
+        let parts: Vec<String> = self
+            .switcher
+            .primary_switchable_account_numbers()?
+            .iter()
+            .map(|n| {
+                match self.binding(dict(&snap.usage, n), ctx.settings, ctx.thresholds.get(n)) {
+                    Some(b) => format!(
+                        "#{n} {} {}% (line {}%)",
+                        b.label,
+                        pct_label(b.pct),
+                        pct_label(b.line)
+                    ),
+                    None => format!("#{n} usage unknown"),
+                }
+            })
+            .collect();
+        Ok((!parts.is_empty()).then(|| parts.join(", ")))
+    }
+
     fn perform(
         &self,
         number: &str,
         email: &str,
         trigger: &str,
         left: (Option<f64>, f64),
+        detail: Option<String>,
     ) -> Result<TickOutcome> {
         if self.dry_run {
             let current = self.switcher.current_account_number()?;
@@ -1849,7 +1889,7 @@ impl AutoSwitchEngine {
                 self.no_switch("cooldown", "");
                 return Ok(TickOutcome::NoAction);
             }
-            let result = self.switch_to(number)?;
+            let result = self.switch_to(number, trigger, detail)?;
             let switched = result
                 .as_ref()
                 .and_then(|r| r.get("switched"))
@@ -1910,12 +1950,21 @@ impl AutoSwitchEngine {
         Ok(TickOutcome::Switched)
     }
 
-    fn switch_to(&self, number: &str) -> Result<Option<Value>> {
+    /// Switch, with the trigger (and the fallback-entry detail) the switch
+    /// history records.
+    fn switch_to(
+        &self,
+        number: &str,
+        trigger: &str,
+        detail: Option<String>,
+    ) -> Result<Option<Value>> {
         #[cfg(test)]
         if let Some(f) = self.hooks.switch() {
             return f(self, number);
         }
-        self.switcher.switch_to(number, true, false)
+        self.switcher.with_switch_reason(trigger, detail, || {
+            self.switcher.switch_to(number, true, false)
+        })
     }
 
     // -- helpers ------------------------------------------------------------------

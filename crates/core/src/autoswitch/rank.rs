@@ -233,6 +233,10 @@ pub(crate) struct LandingArgs<'a> {
     /// Require `reading_verified` (an `active-stale` landing, and the second
     /// phase of a `fallback-return`).
     pub verified: bool,
+    /// Points of room a landing needs under each of its lines: the
+    /// hysteresis margin, or `autoswitch.fallbackReturnPct` for a
+    /// `fallback-return`.
+    pub margin: f64,
 }
 
 fn priority_of(policies: &Policies, num: &str) -> i64 {
@@ -349,7 +353,9 @@ impl AutoSwitchEngine {
     ///
     /// A `fallback-return` lands by the same rule (it leaves an account that
     /// is fine, so the landing must be one that will stay fine), ranking
-    /// first on the stored snapshot and then, verified, on a fresh read.
+    /// first on the stored snapshot and then, verified, on a fresh read. Its
+    /// margin is `autoswitch.fallbackReturnPct` when set (0 takes any primary
+    /// below its lines), else the hysteresis margin.
     ///
     /// Ordered as the strategy orders a forced move: by tier then soonest
     /// weekly reset under `priority-consume-first`, soonest weekly reset
@@ -374,7 +380,7 @@ impl AutoSwitchEngine {
             let room = self
                 .room(value, a.settings, line)
                 .unwrap_or(line - (100.0 - h));
-            if room <= 0.0 || room < a.settings.hysteresis_pct {
+            if room <= 0.0 || room < a.margin {
                 continue;
             }
             let lh = self

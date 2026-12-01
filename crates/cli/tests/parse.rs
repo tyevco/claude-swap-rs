@@ -1227,8 +1227,57 @@ fn help_and_version_exit_0_on_stdout() {
     assert!(
         fallback
             .stdout
-            .starts_with("usage: cswap fallback [-h] [--unset] [--debug] [NUM|EMAIL|ALIAS]\n")
+            .starts_with("usage: cswap fallback [-h] [--unset] [--report] [--reset] [--json]")
     );
+    let current = err(&["current", "--help"]);
+    assert_eq!(current.code, 0);
+    assert!(
+        current
+            .stdout
+            .starts_with("usage: cswap current [-h] [--json] [--field FIELD] [--debug]\n")
+    );
+}
+
+#[test]
+fn fallback_report_and_current_parse() {
+    use cswap::parse::{CurrentField, FallbackAction};
+    let cmd = |args: &[&str]| parse(&argv(args), "cswap", false).unwrap().command;
+    assert_eq!(
+        cmd(&["fallback", "--report"]),
+        Command::Fallback(FallbackAction::Report {
+            json: false,
+            reset: false
+        })
+    );
+    assert_eq!(
+        cmd(&["fallback", "--report", "--reset", "--json"]),
+        Command::Fallback(FallbackAction::Report {
+            json: true,
+            reset: true
+        })
+    );
+    assert!(cmd(&["fallback", "--report", "--json"]).json());
+    assert_eq!(
+        cmd(&["current"]),
+        Command::Current {
+            json: false,
+            field: None
+        }
+    );
+    assert_eq!(
+        cmd(&["current", "--field", "org-uuid"]),
+        Command::Current {
+            json: false,
+            field: Some(CurrentField::OrgUuid)
+        }
+    );
+    assert!(cmd(&["current", "--json"]).json());
+    let bad = err(&["current", "--field", "x"]);
+    assert_eq!(bad.code, 2);
+    assert!(bad.stderr.contains(
+        "argument --field: invalid choice: 'x' (choose from 'number', 'email', 'alias', \
+         'org', 'org-uuid')"
+    ));
 }
 
 #[test]

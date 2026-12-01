@@ -819,7 +819,24 @@ impl Switcher {
     /// finishes before the swap (the backup captures the rotated token) or
     /// re-checks after it and aborts, and the config splice cannot interleave
     /// with Claude Code's own config writes.
+    ///
+    /// A switch that changed the active account is appended to the switch
+    /// history ([`crate::switch_history`]) after the locks are released,
+    /// with this thread's trigger ([`Switcher::with_switch_reason`]).
     pub fn perform_switch(
+        &self,
+        target_account: &str,
+        emit_output: bool,
+        force_activate: bool,
+        provenance: Option<Provenance>,
+    ) -> Result<SwitchOp> {
+        let op =
+            self.perform_switch_inner(target_account, emit_output, force_activate, provenance)?;
+        self.record_switch(&op);
+        Ok(op)
+    }
+
+    fn perform_switch_inner(
         &self,
         target_account: &str,
         emit_output: bool,

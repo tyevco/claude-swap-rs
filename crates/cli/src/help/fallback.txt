@@ -1,7 +1,9 @@
-usage: cswap fallback [-h] [--unset] [--debug] [NUM|EMAIL|ALIAS]
+usage: cswap fallback [-h] [--unset] [--report] [--reset] [--json] [--debug]
+                      [NUM|EMAIL|ALIAS]
 
 Mark an account as a fallback, clear the mark, or list fallback accounts. With
-no arguments, lists them.
+no arguments, lists them. With --report, shows the time spent on fallback
+accounts and why they were entered.
 
 positional arguments:
   NUM|EMAIL|ALIAS
@@ -9,4 +11,9 @@ positional arguments:
 options:
   -h, --help       show this help message and exit
   --unset          Clear the account's fallback mark
+  --report         Time on fallback accounts today, over the last 7 days and
+                   since the last reset; entries into them and the last one's
+                   reason
+  --reset          With --report: start the since-reset totals now
+  --json           With --report: emit machine-readable JSON to stdout
   --debug

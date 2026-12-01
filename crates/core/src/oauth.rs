@@ -169,7 +169,7 @@ fn json_f64(f: f64) -> Value {
     serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number)
 }
 
-pub(crate) fn epoch_secs(t: SystemTime) -> f64 {
+pub fn epoch_secs(t: SystemTime) -> f64 {
     match t.duration_since(UNIX_EPOCH) {
         Ok(d) => d.as_secs_f64(),
         Err(e) => -e.duration().as_secs_f64(),
