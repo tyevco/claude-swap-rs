@@ -511,6 +511,7 @@ pub(crate) fn mkdir_private(env: &Env, path: &Path) -> io::Result<()> {
     }
     for dir in missing.iter().rev() {
         guard(env, dir)?;
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
