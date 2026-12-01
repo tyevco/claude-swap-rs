@@ -117,8 +117,13 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&tray, std::fs::Permissions::from_mode(0o755)).unwrap();
         launch_tray(Some(&tmp.path().join("cswap")), "--watch").unwrap();
-        for _ in 0..200 {
-            if marker.exists() {
+        // The script runs detached; give it up to 10 s on a loaded machine.
+        for _ in 0..1000 {
+            if marker.exists()
+                && !std::fs::read_to_string(&marker)
+                    .unwrap_or_default()
+                    .is_empty()
+            {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
