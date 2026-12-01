@@ -213,6 +213,13 @@ fn touch_loop(dir: &Path, staleness: Duration, stopped: mpsc::Receiver<()>) {
 }
 
 fn touch_dir(dir: &Path) -> io::Result<()> {
+    open_for_times(dir)?.set_modified(SystemTime::now())
+}
+
+/// Open a file or directory so its times can be set. Windows opens a
+/// directory only with FILE_FLAG_BACKUP_SEMANTICS, and sets times only with
+/// FILE_WRITE_ATTRIBUTES.
+fn open_for_times(dir: &Path) -> io::Result<std::fs::File> {
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
     #[cfg(windows)]
@@ -221,7 +228,7 @@ fn touch_dir(dir: &Path) -> io::Result<()> {
         // FILE_FLAG_BACKUP_SEMANTICS opens a directory; FILE_WRITE_ATTRIBUTES sets its times.
         opts.custom_flags(0x0200_0000).access_mode(0x100);
     }
-    opts.open(dir)?.set_modified(SystemTime::now())
+    opts.open(dir)
 }
 
 impl ProperLock {
@@ -295,7 +302,7 @@ mod tests {
     }
 
     fn backdate(path: &Path, by: Duration) {
-        let f = std::fs::File::open(path).unwrap();
+        let f = open_for_times(path).unwrap();
         f.set_modified(SystemTime::now() - by).unwrap();
     }
 

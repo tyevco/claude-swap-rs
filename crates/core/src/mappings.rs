@@ -399,7 +399,10 @@ mod tests {
         let home = &fx.store.env.home;
         assert_eq!(
             fx.key(Path::new("~/proj")),
-            home.join("proj").to_string_lossy()
+            // Windows: the test home is canonical (`\\?\C:\...`); keys drop that prefix.
+            home.join("proj")
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
         );
     }
 

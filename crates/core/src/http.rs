@@ -798,7 +798,8 @@ mod tests {
             .port();
         let err = send(
             &env,
-            &Request::get(format!("http://127.0.0.1:{port}/"), Duration::from_secs(2)),
+            // Windows retries a refused connect for about 2 s before failing it.
+            &Request::get(format!("http://127.0.0.1:{port}/"), Duration::from_secs(10)),
         )
         .unwrap_err();
         assert_eq!((err.stage, err.cause), (Stage::NotSent, Cause::Network));
