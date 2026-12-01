@@ -106,6 +106,28 @@ pub(crate) fn run(run: &Run) -> Result<u8, CommandError> {
     )
 }
 
+/// Whether `exe` was installed by the tray app's installer or a system package,
+/// which own the file: replacing it in place either fails (`/usr/bin`) or is
+/// undone by the next install. `Some(what installed it)`.
+pub(crate) fn packaged_install(env: &cswap_core::Env, exe: &Path) -> Option<&'static str> {
+    let text = exe.to_string_lossy();
+    if text.contains(".app/Contents/MacOS/") {
+        return Some("the cswap app");
+    }
+    let parent = exe.parent()?;
+    if parent == Path::new("/usr/bin") {
+        return Some("a system package (.deb or .rpm)");
+    }
+    for var in ["LOCALAPPDATA", "ProgramFiles"] {
+        if let Some(dir) = env.var_nonempty(var)
+            && parent == Path::new(dir).join("cswap")
+        {
+            return Some("the cswap app's Windows installer");
+        }
+    }
+    None
+}
+
 pub(crate) fn upgrade(run: &Run, source: &Source) -> Result<u8, CommandError> {
     let env = &run.ctx.env;
     let p = run.p();
@@ -116,6 +138,14 @@ pub(crate) fn upgrade(run: &Run, source: &Source) -> Result<u8, CommandError> {
     let Some(exe) = run.ctx.exe.as_deref() else {
         return fail("Could not find the running executable, so it cannot be replaced.");
     };
+
+    if let Some(how) = packaged_install(env, exe) {
+        return fail(&format!(
+            "This cswap came with {how}, which replaces it on every install. To upgrade, \
+             install the newer release instead:\n  {}",
+            crate::app::TRAY_DOWNLOAD
+        ));
+    }
 
     if let Some(formula) = update_check::homebrew_formula(env, exe) {
         let code = brew_upgrade(run, &formula);
@@ -763,6 +793,27 @@ mod tests {
         assert_eq!(out.code, 1);
         assert!(out.err.contains("NonLoopbackRefused"), "{}", out.err);
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_packaged_install_is_not_replaced_in_place() {
+        let f = setup();
+        let server = release("v0.2.0", NEW_BINARY, &sha(NEW_BINARY));
+        let local = f.env.home.join("AppData/Local");
+        let env = f.env.clone().with_var("LOCALAPPDATA", local.as_os_str());
+        for exe in [
+            f.env
+                .home
+                .join("Applications/cswap.app/Contents/MacOS/cswap"),
+            local.join("cswap").join("cswap.exe"),
+        ] {
+            let out = upgrade_with(&env, &exe, &latest(&server), Some(TARGET));
+            assert_eq!(out.code, 1, "{}", exe.display());
+            assert!(out.err.contains("install the newer release"), "{}", out.err);
+        }
+        assert!(server.paths().is_empty(), "nothing is downloaded");
+        assert!(packaged_install(&env, Path::new("/usr/bin/cswap")).is_some());
+        assert!(packaged_install(&env, &f.bin.join("cswap")).is_none());
     }
 
     #[test]
