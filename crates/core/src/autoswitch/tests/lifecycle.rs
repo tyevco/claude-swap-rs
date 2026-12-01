@@ -86,7 +86,8 @@ fn refreshed(credentials: &str, token_account: Option<Identity>) -> RefreshOutco
 }
 
 /// A `cswap run` session-mode Claude Code live against the slot: a session
-/// record naming this (alive) test process.
+/// record naming this (alive) test process. Its callers are Unix-only.
+#[cfg(unix)]
 fn make_live_session(h: &EngineHarness, num: &str, email: &str) {
     let dir = h.sw.session_dir(num, email).join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
