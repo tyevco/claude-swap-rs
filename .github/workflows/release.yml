@@ -149,15 +149,17 @@ jobs:
         working-directory: apps/tray
         run: pnpm install --frozen-lockfile
       # Tauri's externalBin wants the sidecar at binaries/cswap-<target>; it
-      # installs it as plain `cswap` beside `cswap-tray`.
+      # installs it as plain `cswap` beside `cswap-tray`. It is built in its own
+      # target dir: tauri-build copies the sidecar to target/<target>/release/cswap,
+      # and copying over the binary cargo left there fails (EPERM on macOS).
       - name: Build the cswap sidecar
         shell: bash
         run: |
           ext=""
           case "$TARGET" in *windows*) ext=".exe" ;; esac
-          cargo build --release --locked -p cswap --bin cswap --target "$TARGET"
+          cargo build --release --locked -p cswap --bin cswap --target "$TARGET" --target-dir target/sidecar
           mkdir -p apps/tray/src-tauri/binaries
-          cp "target/$TARGET/release/cswap$ext" "apps/tray/src-tauri/binaries/cswap-$TARGET$ext"
+          cp "target/sidecar/$TARGET/release/cswap$ext" "apps/tray/src-tauri/binaries/cswap-$TARGET$ext"
       - name: Bundle
         working-directory: apps/tray
         run: pnpm tauri build --ci --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json
