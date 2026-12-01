@@ -1,7 +1,7 @@
 # Install on macOS
 
-For Apple silicon and Intel Macs. The CLI comes from a release archive; the tray app is built
-from source for now.
+For Apple silicon and Intel Macs. The CLI comes from a release archive, the tray app from a
+disk image on the same release.
 
 ## 1. Install the CLI
 
@@ -11,7 +11,7 @@ Check which Mac you have (`uname -m`: `arm64` is Apple silicon, `x86_64` is Inte
 the matching archive from [Releases](https://github.com/tyevco/claude-swap-rs/releases):
 
 ```sh
-VERSION=0.1.0                      # the release you want
+VERSION=0.1.1                      # the release you want
 TARGET=aarch64-apple-darwin        # x86_64-apple-darwin on Intel
 curl -LO "https://github.com/tyevco/claude-swap-rs/releases/download/v$VERSION/cswap-$VERSION-$TARGET.tar.gz"
 curl -LO "https://github.com/tyevco/claude-swap-rs/releases/download/v$VERSION/SHA256SUMS"
@@ -71,10 +71,32 @@ This registers a LaunchAgent (`~/Library/LaunchAgents/io.github.tyevco.cswap.aut
 runs `cswap auto` from every login and logs to `~/Library/Logs/cswap-auto.log`. See
 [Background service](../use/service.md).
 
-## 4. Build the tray app (optional)
+## 4. Install the tray app (optional)
 
-The tray app is a menu bar item and a dashboard window. You need Xcode's command line tools
-(`xcode-select --install`), Rust, Node 24 and pnpm.
+The tray app is a menu bar item and a dashboard window.
+
+### From a release
+
+Download `cswap_<version>_aarch64.dmg` (Apple silicon) or `cswap_<version>_x64.dmg` (Intel) from
+[Releases](https://github.com/tyevco/claude-swap-rs/releases), check it against `SHA256SUMS`
+(`shasum -a 256 -c SHA256SUMS --ignore-missing`), open it and drag **cswap** into Applications.
+`cswap_<version>_<arch>.app.tar.gz` is the same app without the disk image.
+
+The app is not notarized, so Lighthouse blocks its first launch. Open it once, then choose
+System Settings ▸ Privacy & Security ▸ **Open Anyway** (on macOS 14 and older a right-click ▸
+**Open** also works). Or clear the quarantine flag before the first launch:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/cswap.app
+```
+
+The app carries its own `cswap` at `/Applications/cswap.app/Contents/MacOS/cswap`, which its
+**Sign in to another account…** runs. That copy is not on your `PATH`; for the terminal, install
+the CLI as in step 1.
+
+### From source
+
+You need Xcode's command line tools (`xcode-select --install`), Rust, Node 24 and pnpm.
 
 ```sh
 git clone https://github.com/tyevco/claude-swap-rs
@@ -84,10 +106,12 @@ npx -y pnpm@9.15.0 tauri build --bundles app
 cp -R ../../target/release/bundle/macos/cswap.app /Applications/
 ```
 
-`cswap tui`, `cswap watch` and `cswap menubar` open it by its bundle identifier once it is in
-`/Applications`. The app is unsigned, so the first launch needs a right-click ▸ **Open** (or
-System Settings ▸ Privacy & Security ▸ **Open Anyway**); see
-[Unsigned app warnings](../reference/troubleshooting.md#unsigned-app-warnings).
+A source build does not bundle `cswap`; **Sign in** then runs the one on your `PATH`.
+
+### Opening it
+
+`cswap tui`, `cswap watch` and `cswap menubar` open the app by its bundle identifier wherever it
+is installed. Unsigned-app details: [Unsigned app warnings](../reference/troubleshooting.md#unsigned-app-warnings).
 
 ![The dashboard on macOS](/screenshots/macos-overview-light.png){.only-light}
 ![The dashboard on macOS](/screenshots/macos-overview-dark.png){.only-dark}

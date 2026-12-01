@@ -483,7 +483,7 @@ impl Run<'_> {
                 return Ok(1);
             }
         };
-        match (self.ctx.launch_app)(self.ctx.exe.as_deref(), arg) {
+        match (self.ctx.launch_app)(&self.ctx.env, self.ctx.exe.as_deref(), arg) {
             Ok(()) => Ok(0),
             // Bare `cswap` at a terminal also lands here: without the app,
             // show what the CLI can do instead of only an error.
@@ -491,15 +491,16 @@ impl Run<'_> {
                 self.console
                     .line(crate::parse::main_help(&self.ctx.prog).trim_end());
                 self.console.err_line(&self.p().dimmed(&format!(
-                    "\nThe tray app (dashboard) isn't installed; build it from source: {}",
-                    crate::app::TRAY_INSTALL_DOCS
+                    "\nThe tray app (dashboard) isn't installed; download its installer from {}",
+                    crate::app::TRAY_DOWNLOAD
                 )));
                 Ok(0)
             }
             Err(e) => {
                 self.error(&format!(
-                    "Error: could not open the tray app ({e}). Build it from source ({}), \
-                     or use `{} list` / `{} auto`.",
+                    "Error: could not open the tray app ({e}). Install it from the latest release \
+                     ({}; how: {}), or use `{} list` / `{} auto`.",
+                    crate::app::TRAY_DOWNLOAD,
                     crate::app::TRAY_INSTALL_DOCS,
                     self.ctx.prog,
                     self.ctx.prog

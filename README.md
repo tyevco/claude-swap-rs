@@ -18,5 +18,6 @@ reference, the tray app and the auto-switch rules.
 Download the archive for your platform from
 [Releases](https://github.com/tyevco/claude-swap-rs/releases) (checksums in `SHA256SUMS`)
 and put `cswap` (and its `claude-swap` alias) on your `PATH`; `cswap upgrade` updates it in
-place. Per-platform steps, the tray app and `cswap service install` are in the
+place. The tray app's installers (`.dmg`, `-setup.exe`, `.deb`, `.rpm`, AppImage) are on the same
+release and carry `cswap` too. Per-platform steps, the tray app and `cswap service install` are in the
 [install guide](docs/install/index.md).

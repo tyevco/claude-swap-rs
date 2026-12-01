@@ -4,7 +4,7 @@ The Linux builds are static musl binaries: one file, no system libraries, any di
 `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` to match `uname -m`:
 
 ```sh
-VERSION=0.1.0                                  # the release you want
+VERSION=0.1.1                                  # the release you want
 TARGET="$(uname -m)-unknown-linux-musl"        # x86_64 or aarch64
 curl -LO "https://github.com/tyevco/claude-swap-rs/releases/download/v$VERSION/cswap-$VERSION-$TARGET.tar.gz"
 curl -LO "https://github.com/tyevco/claude-swap-rs/releases/download/v$VERSION/SHA256SUMS"

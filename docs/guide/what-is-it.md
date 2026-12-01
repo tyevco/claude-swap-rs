@@ -19,7 +19,7 @@ On top of switching by hand it can:
 | Piece | What it is |
 |---|---|
 | `cswap` (and its alias `claude-swap`) | The command line. Everything works from here. |
-| `cswap-tray` | The tray app and dashboard (Tauri). Optional; built from source today. |
+| `cswap-tray` | The tray app and dashboard (Tauri). Optional; installers on each release, which also carry `cswap`. |
 
 ## The Rust and Python versions
 
