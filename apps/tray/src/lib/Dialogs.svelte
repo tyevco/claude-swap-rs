@@ -26,7 +26,11 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape") close();
+    // preventDefault tells the window's Esc-to-hide that this Esc was used.
+    if (e.key === "Escape" && app.dialog) {
+      e.preventDefault();
+      close();
+    }
   }
 </script>
 

@@ -35,6 +35,34 @@ exits, so these also bring an open app's window forward.
 `cswap tui`, `cswap watch` and `cswap menubar` are meant to start the app with
 `--dashboard`, `--watch` and `--tray`.
 
+## The window
+
+Closing the dashboard hides it to the tray (the menu bar on macOS); the app keeps running
+until **Quit**. The header's **Hide to menu bar / tray** button, Esc (when no dialog is
+open) and Cmd+W / Ctrl+W hide it too, and the tray menu's **Show dashboard** / **Hide
+dashboard** toggles it. The native minimize button is kept.
+
+On macOS the app is a menu-bar-only app (no Dock icon) while the dashboard is hidden.
+Showing the dashboard makes it a regular app with a Dock icon and the menu bar's
+application menus, and brings it to the front; hiding it goes back to menu-bar-only.
+
+## The application menu
+
+The dashboard has a desktop app's menus: in the macOS menu bar while it is shown, and as
+the window's menu bar on Windows and Linux. They use the tray menu's actions and are
+rebuilt when the accounts, settings or service state change.
+
+| Menu | Items |
+|---|---|
+| cswap (macOS) | About cswap, Settings… (⌘,), Hide (⌘H), Hide Others, Show All, Quit (⌘Q) |
+| File (Windows, Linux) | Settings… (Ctrl+,), Quit (Ctrl+Q) |
+| Edit | Undo, Redo, Cut, Copy, Paste, Select All (the OS's own, for text fields) |
+| Accounts | Switch to ▸ (active checked, disabled and fallback marked), Rotate to next, Switch to best, Next available, Add account ▸, Fallback ▸, Disable / enable ▸, Remove… ▸, Refresh now (Cmd/Ctrl+R) |
+| Auto-switch | Enabled, Strategy ▸, Run one check now (a dry-run tick, shown in the Auto view), Background service ▸ (status, Install, Uninstall, Start, Stop, Restart) |
+| View | Overview, Switch, Watch, Auto, Settings (Cmd/Ctrl+1 to 5) |
+| Window | Minimize (Cmd/Ctrl+M), Hide dashboard (Cmd/Ctrl+W), Bring All to Front |
+| Help | cswap documentation (the repository), Open log file |
+
 ## The tray
 
 The title shows the active account's alias (or the first 12 characters of its email),
@@ -46,6 +74,9 @@ the title beside the icon; Windows and Linux show it as the tooltip.
 The menu matches the Python menu bar, plus a **Fallback account** submenu and a
 `(fallback)` marker on account rows. Removing an account and adding one from a setup
 token open the dashboard, which asks for confirmation and the token.
+
+The first row names who runs auto-switch: this app or the background service. Settings
+has **Run auto-switch as a background service**.
 
 Notifications: a manual switch, an automatic switch, entering or leaving a fallback
 account (by any route), a quarantined account, all accounts exhausted, a configuration
@@ -64,7 +95,29 @@ open: it shows what would happen and switches nothing until **Go live**, which t
 auto-switch on.
 
 Threshold, weekly threshold, strategy and model limits are the core `autoswitch.*`
-settings (`cswap config`); changing one restarts a running engine.
+settings (`cswap config`); changing one restarts a running engine (or the background
+service).
+
+### The background service
+
+Auto-switch can instead run as a background service ([service.md](service.md)), which
+starts at login without the app. Turn it on with Settings ▸ **Run auto-switch as a
+background service**, the application menu's Auto-switch ▸ Background service, or
+`cswap service install`. While it is installed:
+
+- The app never runs an engine of its own. If it finds the service running while its own
+  engine runs (installed from a terminal, say), it stops its engine and says so.
+- **Auto-switch accounts** starts and stops the service, and the first row offers to
+  start it when it is stopped.
+- The Auto view shows the service's status, pid, executable and log with Start, Stop,
+  Restart and Uninstall, and its decision log is the service's (read from its JSON-lines
+  log); no dry-run engine runs. **Check now** runs one dry-run tick either way.
+- Notifications for automatic switches, quarantines, exhaustion and configuration
+  warnings come from the service's log; the fallback entered and left notifications come
+  from the snapshots as before.
+
+The app checks the service every 5 seconds. Uninstalling it moves auto-switch back into
+the app, on if it was on.
 
 ## Settings
 

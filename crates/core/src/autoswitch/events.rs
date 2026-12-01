@@ -200,6 +200,112 @@ impl AutoSwitchEvent {
         Value::Object(out)
     }
 
+    /// The event a [`Self::to_json`] payload describes: the inverse, for
+    /// reading `cswap auto --json` output back (the tray reads the background
+    /// service's log). `None` for anything that is not an event payload or
+    /// is an unknown kind.
+    pub fn from_json(v: &Value) -> Option<AutoSwitchEvent> {
+        let obj = v.as_object()?;
+        let ts = obj.get("ts")?.as_str()?.to_string();
+        let s = |k: &str| obj.get(k).and_then(Value::as_str).map(str::to_owned);
+        let f = |k: &str| obj.get(k).and_then(Value::as_f64);
+        let opt = |k: &str| obj.get(k).filter(|v| !v.is_null()).cloned();
+        let kind = match obj.get("event")?.as_str()? {
+            "poll" => EventKind::Poll {
+                active: opt("active"),
+                headroom: obj
+                    .get("headroomPct")
+                    .and_then(Value::as_object)
+                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_f64())).collect())
+                    .unwrap_or_default(),
+                threshold: f("threshold").unwrap_or_default(),
+                fetch_errors: obj
+                    .get("fetchErrors")
+                    .and_then(Value::as_object)
+                    .map(|m| {
+                        m.iter()
+                            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                windows: obj
+                    .get("windowsPct")
+                    .and_then(Value::as_object)
+                    .map(|m| {
+                        m.iter()
+                            .map(|(num, wins)| {
+                                let wins = wins
+                                    .as_object()
+                                    .map(|w| {
+                                        w.iter()
+                                            .filter_map(|(l, p)| Some((l.clone(), p.as_f64()?)))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                (num.clone(), wins)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                weekly_threshold: f("weeklyThreshold"),
+            },
+            "switch" => EventKind::Switch {
+                trigger: s("trigger").unwrap_or_default(),
+                from: opt("from"),
+                to: opt("to"),
+                warnings: obj
+                    .get("warnings")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+                dry_run: obj.get("dryRun").and_then(Value::as_bool).unwrap_or(false),
+            },
+            "no-switch" => EventKind::NoSwitch {
+                reason: s("reason").unwrap_or_default(),
+                detail: s("detail").unwrap_or_default(),
+            },
+            kind @ ("account-quarantined" | "account-unquarantined") => {
+                let (number, email, reason) = (
+                    s("number").unwrap_or_default(),
+                    s("email").unwrap_or_default(),
+                    s("reason").unwrap_or_default(),
+                );
+                if kind == "account-quarantined" {
+                    EventKind::Quarantined {
+                        number,
+                        email,
+                        reason,
+                    }
+                } else {
+                    EventKind::Unquarantined {
+                        number,
+                        email,
+                        reason,
+                    }
+                }
+            }
+            "all-exhausted" => EventKind::AllExhausted {
+                earliest_reset_at: s("earliestResetAt"),
+            },
+            "sleep" => EventKind::Sleep {
+                seconds: f("seconds").unwrap_or_default(),
+                until: s("until").unwrap_or_default(),
+            },
+            "error" => EventKind::Error {
+                message: s("message").unwrap_or_default(),
+                transient: obj
+                    .get("transient")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            },
+            "config-warning" => EventKind::ConfigWarning {
+                message: s("message").unwrap_or_default(),
+            },
+            _ => return None,
+        };
+        Some(AutoSwitchEvent { ts, kind })
+    }
+
     /// The human line the CLI prints.
     pub fn human(&self) -> String {
         match &self.kind {
@@ -349,5 +455,82 @@ fn display(v: Option<&Value>) -> String {
         None | Some(Value::Null) => "None".into(),
         Some(Value::String(s)) => s.clone(),
         Some(other) => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(kind: EventKind) -> AutoSwitchEvent {
+        AutoSwitchEvent {
+            ts: "2026-01-01T00:00:00Z".into(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn from_json_inverts_to_json() {
+        let events = [
+            ev(EventKind::Poll {
+                active: Some(json!({"number": "1", "email": "a@x.io"})),
+                headroom: BTreeMap::from([("1".into(), Some(12.5)), ("2".into(), None)]),
+                threshold: 90.0,
+                fetch_errors: BTreeMap::from([("2".into(), "http-429".into())]),
+                windows: BTreeMap::from([(
+                    "1".into(),
+                    vec![("7d".into(), 40.0), ("5h".into(), 87.5)],
+                )]),
+                weekly_threshold: Some(97.0),
+            }),
+            ev(EventKind::Switch {
+                trigger: "proactive".into(),
+                from: Some(json!({"number": 1})),
+                to: Some(json!({"number": "2", "email": "b@x.io"})),
+                warnings: vec![json!("w")],
+                dry_run: false,
+            }),
+            ev(EventKind::NoSwitch {
+                reason: "below-threshold".into(),
+                detail: "5h 10%".into(),
+            }),
+            ev(EventKind::Quarantined {
+                number: "3".into(),
+                email: "c@x.io".into(),
+                reason: "dead".into(),
+            }),
+            ev(EventKind::Unquarantined {
+                number: "3".into(),
+                email: "c@x.io".into(),
+                reason: "healed".into(),
+            }),
+            ev(EventKind::AllExhausted {
+                earliest_reset_at: None,
+            }),
+            ev(EventKind::Sleep {
+                seconds: 600.0,
+                until: "x".into(),
+            }),
+            ev(EventKind::Error {
+                message: "timeout".into(),
+                transient: true,
+            }),
+            ev(EventKind::ConfigWarning {
+                message: "m".into(),
+            }),
+        ];
+        for e in events {
+            let text = pyjson::dumps(&e.to_json());
+            let back: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(AutoSwitchEvent::from_json(&back), Some(e));
+        }
+        assert_eq!(
+            AutoSwitchEvent::from_json(&json!({"event": "new-kind", "ts": "t"})),
+            None
+        );
+        assert_eq!(
+            AutoSwitchEvent::from_json(&json!({"schemaVersion": 1, "error": {"type": "X"}})),
+            None
+        );
     }
 }

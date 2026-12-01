@@ -82,6 +82,11 @@ pub enum Error {
     #[error("{0}")]
     Transfer(String),
 
+    /// The background service (`cswap service`) could not be installed,
+    /// started, stopped or removed.
+    #[error("{0}")]
+    Service(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

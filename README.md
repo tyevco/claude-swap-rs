@@ -17,6 +17,9 @@ Download the archive for your platform from
 and put `cswap` (and its `claude-swap` alias) on your `PATH`; `cswap upgrade` updates it in
 place, or runs `brew upgrade` for a Homebrew install.
 
+`cswap service install` runs auto-switch in the background from every login; see
+[docs/service.md](docs/service.md).
+
 ```sh
 cargo test --all
 ```

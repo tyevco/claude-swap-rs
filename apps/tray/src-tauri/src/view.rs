@@ -84,6 +84,41 @@ pub struct EngineView {
     pub failure: Option<String>,
     pub health: String,
     pub attention: bool,
+    /// Who hosts the engine: `app` (this app) or `service` (`cswap service`).
+    pub host: &'static str,
+    /// The background service as last checked; `None` before the first check.
+    pub service: Option<ServiceView>,
+}
+
+/// The background service, for the dashboard.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceView {
+    pub manager: &'static str,
+    pub installed: bool,
+    pub running: bool,
+    pub state: Option<String>,
+    pub pid: Option<u32>,
+    pub exe: Option<String>,
+    pub log: String,
+    pub version: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+impl ServiceView {
+    pub fn of(s: &cswap_core::service::ServiceStatus) -> ServiceView {
+        ServiceView {
+            manager: s.manager.as_str(),
+            installed: s.installed,
+            running: s.running,
+            state: s.state.clone(),
+            pid: s.pid,
+            exe: s.exe.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            log: s.log.to_string_lossy().into_owned(),
+            version: s.version.clone(),
+            warnings: s.warnings.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

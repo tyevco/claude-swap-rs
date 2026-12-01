@@ -32,8 +32,11 @@
 //! fails. The `.old` files are removed at the next upgrade, once the process
 //! that held them has exited.
 //!
-//! The Python's menu bar restart after an upgrade has no counterpart: the menu
-//! bar is not ported.
+//! **The background service.** After a successful upgrade (either route) an
+//! installed `cswap service` is handed to
+//! [`cswap_core::service::Service::after_upgrade`]: re-pointed when the
+//! executable it pins is gone or is another, and restarted onto the new build
+//! when it runs. A failure there is a warning; the upgrade itself stands.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -115,7 +118,11 @@ pub(crate) fn upgrade(run: &Run, source: &Source) -> Result<u8, CommandError> {
     };
 
     if let Some(formula) = update_check::homebrew_formula(env, exe) {
-        return Ok(brew_upgrade(run, &formula));
+        let code = brew_upgrade(run, &formula);
+        if code == 0 {
+            refresh_service(run, exe);
+        }
+        return Ok(code);
     }
 
     let Some(target) = source.target else {
@@ -184,7 +191,35 @@ pub(crate) fn upgrade(run: &Run, source: &Source) -> Result<u8, CommandError> {
         "claude-swap upgraded: {current} -> {}",
         release.version
     )));
+    refresh_service(run, exe);
     Ok(0)
+}
+
+/// Re-point or restart an installed background service onto the new build.
+/// `exe` is this process's executable; after `brew upgrade` its Cellar path
+/// is gone, so the same name on `PATH` stands in for it.
+fn refresh_service(run: &Run, exe: &Path) {
+    let env = &run.ctx.env;
+    let Ok(svc) = cswap_core::service::Service::new(env, run.ctx.service_runner.as_ref()) else {
+        return;
+    };
+    let current = if exe.exists() {
+        exe.to_path_buf()
+    } else {
+        let name = exe
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "cswap".into());
+        find_on_path(env, &name).unwrap_or_else(|| exe.to_path_buf())
+    };
+    match svc.after_upgrade(&current) {
+        Ok(Some(msg)) => run.console.line(&msg),
+        Ok(None) => {}
+        Err(e) => run.console.err_line(&run.p().yellowed(&format!(
+            "The background service could not be restarted onto the new build ({e}). Run \
+             `cswap service install`."
+        ))),
+    }
 }
 
 /// Run `brew upgrade <formula>`; print it instead when `brew` is not on PATH.

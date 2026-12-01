@@ -28,6 +28,7 @@ pub mod poll_policy;
 pub mod printer;
 pub mod process_detection;
 pub mod pyjson;
+pub mod service;
 pub mod session;
 pub mod settings;
 pub mod signin;

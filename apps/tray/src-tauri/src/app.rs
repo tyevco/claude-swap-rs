@@ -10,16 +10,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::image::Image;
 use tauri::menu::{
-    CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
+    AboutMetadata, CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem,
+    Submenu,
 };
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::app_menu::{self, AppMenuInput, ServiceMenu};
 use crate::format;
 use crate::launch::{self, View};
-use crate::menu_model::{self, Action, MenuInput, Node};
+use crate::menu_model::{self, Action, MenuInput, Node, Predefined};
 use crate::state::{Core, LogEntry};
 use crate::view::{EngineView, SnapshotView};
 
@@ -75,6 +77,8 @@ pub struct Shared {
     /// The title and health row last drawn, so the sync tick redraws only on
     /// a change.
     drawn: Mutex<Option<(String, String, bool)>>,
+    /// The application menu last set, so it is rebuilt only on a change.
+    app_menu: Mutex<Option<Vec<Node>>>,
 }
 
 impl Shared {
@@ -129,6 +133,9 @@ pub fn run() {
             auto_log,
             watch_auto,
             set_auto_switch,
+            hide_window,
+            service_action,
+            check_once,
         ])
         .setup(move |app| {
             setup(app, first_view)?;
@@ -138,8 +145,7 @@ pub fn run() {
             // Closing the dashboard hides it; the tray keeps running.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
-                let _ = window.emit("window-hidden", ());
+                hide(window.app_handle());
             }
         })
         .build(tauri::generate_context!())
@@ -209,6 +215,8 @@ fn start<R: Runtime>(app: AppHandle<R>) {
         }
     };
     let _ = shared.core.set(core.clone());
+    // Before the engine: an installed background service hosts auto-switch.
+    core.check_service();
     if let Err(e) = core.ensure_engine() {
         notify(&app, "Auto-switch failed to start", &e);
     }
@@ -258,9 +266,39 @@ fn refresh_now<R: Runtime>(app: &AppHandle<R>, core: &Core, full: bool) -> Optio
 /// countdown and health row.
 fn sync_loop<R: Runtime>(app: AppHandle<R>, core: Arc<Core>) {
     let shared = shared(&app);
+    let mut tick: u64 = 0;
     loop {
         std::thread::sleep(Duration::from_secs(1));
+        tick += 1;
         if core.active_changed() {
+            shared.refresher.request(false);
+        }
+        // The background service: its state every few seconds, its log
+        // (decisions and notifications) every tick.
+        if tick.is_multiple_of(SERVICE_CHECK_TICKS) {
+            let check = core.check_service();
+            if check.took_over {
+                notify(
+                    &app,
+                    "Auto-switch moved to the background service",
+                    "The background service is running auto-switch, so this app stopped its own \
+                     engine.",
+                );
+            }
+            if check.changed {
+                let _ = app.emit("engine", core.engine_view());
+                draw(&app, &core);
+                shared.refresher.request(false);
+            }
+        }
+        let from_service = core.drain_service_log();
+        for entry in &from_service.entries {
+            let _ = app.emit("engine-event", entry);
+        }
+        for n in &from_service.notices {
+            notify(&app, &n.title, &n.body);
+        }
+        if from_service.switched {
             shared.refresher.request(false);
         }
         let drained = core.drain_engine();
@@ -282,6 +320,9 @@ fn sync_loop<R: Runtime>(app: AppHandle<R>, core: Arc<Core>) {
     }
 }
 
+/// Seconds between checks of the background service's state.
+const SERVICE_CHECK_TICKS: u64 = 5;
+
 fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
         log::debug!(target: "cswap::tray", "notification failed: {e}");
@@ -290,6 +331,16 @@ fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
 
 fn show<R: Runtime>(app: &AppHandle<R>, intent: Intent) {
     *lock(&shared(app).intent) = Some(intent.clone());
+    reveal(app);
+    let _ = app.emit("navigate", intent);
+}
+
+/// Show the dashboard and bring it to the front. On macOS the app becomes a
+/// regular app while the window is shown (a Dock icon and the menu bar's
+/// application menus), and goes back to a menu-bar-only app when it hides.
+fn reveal<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -297,7 +348,33 @@ fn show<R: Runtime>(app: &AppHandle<R>, intent: Intent) {
     }
     #[cfg(target_os = "macos")]
     let _ = app.show();
-    let _ = app.emit("navigate", intent);
+    redraw(app);
+}
+
+/// Hide the dashboard to the tray (the close button, Cmd/Ctrl+W, Esc, the
+/// Hide button and the menus all land here).
+fn hide<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.hide();
+        let _ = window.emit("window-hidden", ());
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    redraw(app);
+}
+
+fn window_visible<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window(WINDOW)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+/// Redraw the menus off the calling thread (drawing reads files).
+fn redraw<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(core) = shared(app).core.get().cloned() {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || draw(&app, &core));
+    }
 }
 
 // -- tray rendering ------------------------------------------------------------
@@ -332,18 +409,70 @@ fn draw<R: Runtime>(app: &AppHandle<R>, core: &Core) {
     let settings = core.settings();
     let snap = core.cached_snapshot();
     let history = core.history();
-    let threshold = core.autoswitch_settings().threshold;
+    let auto = core.autoswitch_settings();
     let start_at_login = app.autolaunch().is_enabled().unwrap_or(false);
+    let svc = core.service_status();
+    let service = (
+        svc.as_ref().is_some_and(|s| s.installed),
+        svc.as_ref().is_some_and(|s| s.running),
+    );
     let nodes = menu_model::build(&MenuInput {
         snapshot: snap.as_ref(),
         settings: &settings,
         health: (health, attention),
-        threshold,
+        threshold: auto.threshold,
         start_at_login,
+        service,
+        window_visible: window_visible(app),
         history: &history,
         now: core.now(),
     });
+    let app_nodes = app_menu::build(&AppMenuInput {
+        snapshot: snap.as_ref(),
+        settings: &settings,
+        strategy: &auto.strategy,
+        strategies: cswap_core::settings::AUTOSWITCH_STRATEGIES,
+        service: ServiceMenu {
+            installed: service.0,
+            running: service.1,
+            pid: svc.as_ref().and_then(|s| s.pid),
+        },
+        macos: cfg!(target_os = "macos"),
+    });
     apply(app, nodes, title);
+    apply_app_menu(app, app_nodes);
+}
+
+/// Set the application menu when it differs from the one last set.
+fn apply_app_menu<R: Runtime>(app: &AppHandle<R>, nodes: Vec<Node>) {
+    {
+        let shared = shared(app);
+        let mut last = lock(&shared.app_menu);
+        if last.as_ref() == Some(&nodes) {
+            return;
+        }
+        *last = Some(nodes.clone());
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let mut counter = 0;
+        let built = build_items(&handle, &nodes, &mut counter).and_then(|items| {
+            let refs: Vec<&dyn IsMenuItem<R>> =
+                items.iter().map(|i| i as &dyn IsMenuItem<R>).collect();
+            Menu::with_items(&handle, &refs)
+        });
+        match built {
+            // App-wide: the macOS menu bar; on Windows and Linux, the
+            // dashboard window's menu bar.
+            Ok(menu) => {
+                let _ = handle.set_menu(menu);
+            }
+            Err(e) => {
+                log::warn!(target: "cswap::tray", "could not build the application menu: {e}");
+                *lock(&shared(&handle).app_menu) = None;
+            }
+        }
+    });
 }
 
 fn draw_error<R: Runtime>(app: &AppHandle<R>) {
@@ -420,9 +549,42 @@ fn build_items<R: Runtime>(
                     items.iter().map(|i| i as &dyn IsMenuItem<R>).collect();
                 Submenu::with_items(app, label, true, &refs)?.kind()
             }
+            Node::Shortcut {
+                label,
+                action,
+                accel,
+            } => MenuItem::with_id(app, action.id(), label, true, Some(*accel))?.kind(),
+            Node::Predefined(p) => predefined(app, *p)?.kind(),
         });
     }
     Ok(out)
+}
+
+fn predefined<R: Runtime>(
+    app: &AppHandle<R>,
+    p: Predefined,
+) -> tauri::Result<PredefinedMenuItem<R>> {
+    match p {
+        Predefined::About => PredefinedMenuItem::about(
+            app,
+            Some("About cswap"),
+            Some(AboutMetadata {
+                name: Some("cswap".into()),
+                version: Some(env!("CARGO_PKG_VERSION").into()),
+                website: Some(app_menu::DOCS_URL.into()),
+                ..Default::default()
+            }),
+        ),
+        Predefined::Hide => PredefinedMenuItem::hide(app, Some("Hide cswap")),
+        Predefined::HideOthers => PredefinedMenuItem::hide_others(app, None),
+        Predefined::ShowAll => PredefinedMenuItem::show_all(app, None),
+        Predefined::Undo => PredefinedMenuItem::undo(app, None),
+        Predefined::Redo => PredefinedMenuItem::redo(app, None),
+        Predefined::Cut => PredefinedMenuItem::cut(app, None),
+        Predefined::Copy => PredefinedMenuItem::copy(app, None),
+        Predefined::Paste => PredefinedMenuItem::paste(app, None),
+        Predefined::SelectAll => PredefinedMenuItem::select_all(app, None),
+    }
 }
 
 // -- menu actions --------------------------------------------------------------
@@ -438,6 +600,30 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
         app.exit(0);
         return;
     }
+    // Window actions need no core and run at once.
+    match &action {
+        Action::HideDashboard => return hide(app),
+        Action::BringToFront => return reveal(app),
+        Action::Minimize => {
+            if let Some(w) = app.get_webview_window(WINDOW) {
+                let _ = w.minimize();
+            }
+            return;
+        }
+        Action::OpenSettings => return show(app, view_intent("settings")),
+        Action::Navigate(v) => return show(app, view_intent(v)),
+        Action::OpenDocs => {
+            let (cmd, args) = launch::open_url_command(
+                cswap_core::Env::from_process().platform,
+                app_menu::DOCS_URL,
+            );
+            if let Err(e) = std::process::Command::new(&cmd).args(&args).spawn() {
+                notify(app, "cswap", &format!("{cmd}: {e}"));
+            }
+            return;
+        }
+        _ => {}
+    }
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let shared = shared(&app);
@@ -446,6 +632,15 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
         };
         handle_action(&app, &shared, &core, action);
     });
+}
+
+/// An intent for a view named by a menu action (unknown names: the overview).
+fn view_intent(name: &str) -> Intent {
+    Intent {
+        view: launch::view_name(name).unwrap_or("overview"),
+        dialog: None,
+        number: None,
+    }
 }
 
 fn notify_result<R: Runtime>(app: &AppHandle<R>, result: Result<String, String>) -> bool {
@@ -482,6 +677,30 @@ fn handle_action<R: Runtime>(
         }
     };
     match action {
+        Action::ToggleService => {
+            let a = if core.service_hosts() {
+                Action::ServiceUninstall
+            } else {
+                Action::ServiceInstall
+            };
+            service_notice(app, core, &a);
+        }
+        Action::ServiceInstall
+        | Action::ServiceUninstall
+        | Action::ServiceStart
+        | Action::ServiceStop
+        | Action::ServiceRestart => service_notice(app, core, &action),
+        Action::Strategy(name) => {
+            if let Err(e) = core.set_core_setting("autoswitch.strategy", &name) {
+                notify(app, "cswap", &format!("Couldn't set the strategy: {e}"));
+            }
+        }
+        Action::RunCheckNow => {
+            for entry in core.check_once() {
+                let _ = app.emit("engine-event", &entry);
+            }
+            show(app, intent(View::Auto));
+        }
         Action::RestartEngine => {
             if let Err(e) = core.engine.start(false) {
                 notify(app, "Auto-switch failed to start", &e);
@@ -566,9 +785,24 @@ fn handle_action<R: Runtime>(
         }
         Action::OpenDashboard => show(app, intent(View::Overview)),
         Action::RefreshNow => shared.refresher.request(true),
-        Action::Quit => {}
+        Action::Quit
+        | Action::HideDashboard
+        | Action::BringToFront
+        | Action::Minimize
+        | Action::OpenSettings
+        | Action::Navigate(_)
+        | Action::OpenDocs => {}
     }
     after_change(app, shared, core);
+}
+
+/// Run a service action and say how it went.
+fn service_notice<R: Runtime>(app: &AppHandle<R>, core: &Core, action: &Action) {
+    match core.service_action(action) {
+        Ok(msg) => notify(app, "Background service", &msg),
+        Err(e) => notify(app, "Background service", &e),
+    }
+    let _ = app.emit("engine", core.engine_view());
 }
 
 /// Redraw now, and refresh the snapshot so the change shows everywhere.
@@ -709,6 +943,7 @@ fn settings_view<R: Runtime>(app: &AppHandle<R>, core: &Core) -> Value {
         },
         "strategies": cswap_core::settings::AUTOSWITCH_STRATEGIES,
         "startAtLogin": app.autolaunch().is_enabled().unwrap_or(false),
+        "service": core.service_status().as_ref().map(crate::view::ServiceView::of),
         "logPath": core.log_path(),
     })
 }
@@ -742,7 +977,7 @@ async fn set_setting(
             cswap_core::settings::unset_setting(&core.env, &core.switcher.backup_dir, &key)
                 .map(|_| ())
                 .map_err(|e| crate::state::error_text(&e))
-                .and_then(|_| core.engine.restart())
+                .and_then(|_| core.autoswitch_settings_changed())
         } else {
             let raw = match &value {
                 Value::String(s) => s.clone(),
@@ -841,4 +1076,41 @@ async fn set_auto_switch(
         r.map(|_| core.engine_view())
     })
     .await
+}
+
+/// Hide the dashboard to the tray (the header's Hide button, Esc, Cmd/Ctrl+W).
+#[tauri::command]
+fn hide_window(app: AppHandle) {
+    hide(&app);
+}
+
+/// `install`, `uninstall`, `start`, `stop` or `restart` the background
+/// service; the message to show.
+#[tauri::command]
+async fn service_action(
+    app: AppHandle,
+    state: SharedState<'_>,
+    action: String,
+) -> Result<String, String> {
+    let action = match action.as_str() {
+        "install" => Action::ServiceInstall,
+        "uninstall" => Action::ServiceUninstall,
+        "start" => Action::ServiceStart,
+        "stop" => Action::ServiceStop,
+        "restart" => Action::ServiceRestart,
+        other => return Err(format!("unknown service action: {other}")),
+    };
+    blocking(&state, move |core| {
+        let r = core.service_action(&action);
+        let _ = app.emit("engine", core.engine_view());
+        changed(&app, &core);
+        r
+    })
+    .await
+}
+
+/// One dry-run engine tick; its log entries.
+#[tauri::command]
+async fn check_once(state: SharedState<'_>) -> Result<Vec<LogEntry>, String> {
+    blocking(&state, |core| Ok(core.check_once())).await
 }

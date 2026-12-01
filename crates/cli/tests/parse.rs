@@ -1286,3 +1286,34 @@ fn prog_name_strips_paths_and_launcher_extensions() {
     assert_eq!(p(""), "cswap");
     assert_eq!(prog_name(None), "cswap");
 }
+
+#[test]
+fn service_actions_parse() {
+    use cswap::parse::{Command, ServiceAction};
+    let cmd = |args: &[&str]| parse(&argv(args), "cswap", false).map(|i| i.command);
+    assert_eq!(
+        cmd(&["service"]),
+        Ok(Command::Service {
+            action: ServiceAction::Status,
+            json: false
+        })
+    );
+    assert_eq!(
+        cmd(&["service", "install", "--json"]),
+        Ok(Command::Service {
+            action: ServiceAction::Install,
+            json: true
+        })
+    );
+    let bad = cmd(&["service", "launch"]).unwrap_err();
+    assert_eq!(bad.code, 2);
+    assert!(bad.stderr.contains(
+        "cswap service: error: argument ACTION: invalid choice: 'launch' (choose from 'install', \
+         'uninstall', 'start', 'stop', 'restart', 'status')"
+    ));
+    let help = cmd(&["service", "--help"]).unwrap_err();
+    assert!(
+        help.stdout
+            .starts_with("usage: cswap service [-h] [--json] [--debug]")
+    );
+}

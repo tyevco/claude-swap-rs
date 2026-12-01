@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { api, on, severity, type LogEntry } from "../lib/api";
+  import { api, on, severity, type LogEntry, type ServiceAction } from "../lib/api";
   import AccountCard from "../lib/AccountCard.svelte";
   import { app, loadSettings, run, setEngine } from "../lib/store.svelte";
 
@@ -13,6 +13,7 @@
   const engine = $derived(snap?.engine);
   const active = $derived(snap?.accounts.find((a) => a.isActive));
   const live = $derived(!!engine?.running && !engine.dryRun);
+  const service = $derived(engine?.host === "service" ? engine.service : null);
   const shown = $derived(showQuiet ? log : log.filter((e) => e.role !== "muted" || e.kind === "note"));
   const auto = $derived(app.settings?.autoswitch);
 
@@ -50,13 +51,34 @@
     loadSettings();
   }
 
+  async function serviceDo(action: ServiceAction) {
+    await run(async () => {
+      const msg = await api.serviceAction(action);
+      app.snapshot = (await api.snapshot()) ?? app.snapshot;
+      return msg;
+    });
+    loadSettings();
+  }
+
+  async function checkNow() {
+    await run(async () => {
+      const entries = await api.checkOnce();
+      log = [...log, ...entries].slice(-500);
+      queueMicrotask(() => logBox?.scrollTo({ top: logBox.scrollHeight }));
+    });
+  }
+
   async function setCore(key: string, value: unknown) {
     if (await run(() => api.setSetting(key, value))) loadSettings();
   }
 </script>
 
 <div class="top">
-  <span class="mode badge" class:live class:accent={!live}>{live ? "LIVE" : engine?.running ? "DRY-RUN" : "STOPPED"}</span>
+  {#if service}
+    <span class="mode badge" class:live={service.running} class:accent={!service.running}>{service.running ? "SERVICE" : "SERVICE STOPPED"}</span>
+  {:else}
+    <span class="mode badge" class:live class:accent={!live}>{live ? "LIVE" : engine?.running ? "DRY-RUN" : "STOPPED"}</span>
+  {/if}
   <div class="summary">
     {#if auto}
       <label>Strategy
@@ -75,12 +97,36 @@
       <span class="muted">poll every {auto.intervalSeconds.toFixed(0)}s</span>
     {/if}
   </div>
-  {#if live}
+  <button onclick={checkNow} disabled={app.busy} title="One dry-run check: what auto-switch would do now">Check now</button>
+  {#if service}
+    <!-- The service hosts the engine; its controls are below. -->
+  {:else if live}
     <button onclick={() => setLive(false)} disabled={app.busy}>Back to dry-run</button>
   {:else}
     <button class="primary" onclick={() => (confirmLive = true)} disabled={app.busy}>Go live…</button>
   {/if}
 </div>
+{#if service}
+  <div class="service card">
+    <div class="svc-head">
+      <strong>Background service</strong>
+      <span class="muted">{service.manager} · {service.running ? `running${service.pid ? ` (pid ${service.pid})` : ""}` : service.state ?? "stopped"}{service.version ? ` · ${service.version}` : ""}</span>
+    </div>
+    {#if service.exe}<div class="muted path">Runs <code>{service.exe} auto --json</code></div>{/if}
+    <div class="muted path">Log <code>{service.log}</code></div>
+    {#each service.warnings as w (w)}<p class="failure">{w}</p>{/each}
+    <div class="actions">
+      {#if service.running}
+        <button onclick={() => serviceDo("stop")} disabled={app.busy}>Stop</button>
+        <button onclick={() => serviceDo("restart")} disabled={app.busy}>Restart</button>
+      {:else}
+        <button class="primary" onclick={() => serviceDo("start")} disabled={app.busy}>Start</button>
+      {/if}
+      <button onclick={() => serviceDo("uninstall")} disabled={app.busy} title="Remove the service; auto-switch moves back into this app">Uninstall</button>
+    </div>
+    <p class="muted note">Auto-switch runs as <code>cswap service</code>, at login and without this app. This app shows its decisions and never runs a second engine beside it.</p>
+  </div>
+{/if}
 {#if engine?.failure}<p class="failure">Engine stopped: {engine.failure}</p>{/if}
 
 {#if confirmLive}
@@ -166,6 +212,26 @@
   .failure {
     color: var(--crit);
     margin: 0 0 10px;
+  }
+  .service {
+    padding: 10px 14px;
+    margin-bottom: 10px;
+  }
+  .svc-head {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    flex-wrap: wrap;
+  }
+  .path {
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note {
+    font-size: 12px;
+    margin: 6px 0 0;
   }
   .confirm {
     padding: 12px 14px;
