@@ -5,8 +5,19 @@
 #   cswap-<version>-<target>.tar.gz (.zip on Windows): `cswap` and its
 #     `claude-swap` alias, README and LICENSE. Homebrew installs from these.
 #   cswap-<target> (.exe on Windows): the bare binary `cswap upgrade` downloads.
-#   SHA256SUMS: `sha256sum` lines for every asset above; `cswap upgrade`
-#     refuses a binary that does not match its line.
+#   SHA256SUMS: `sha256sum` lines for every asset (the tray installers
+#     included); `cswap upgrade` refuses a binary that does not match its line.
+#
+# Tray app installers (the `tray` job), unsigned, each carrying `cswap`
+# beside `cswap-tray` as a Tauri sidecar (tauri.release.conf.json):
+#   macOS:   cswap_<version>_<aarch64|x64>.dmg and the bare .app as
+#            cswap_<version>_<aarch64|x64>.app.tar.gz (ad-hoc signed).
+#   Windows: cswap_<version>_x64-setup.exe (per-user NSIS, no admin; adds its
+#            folder to the user PATH) and cswap_<version>_x64_en-US.msi.
+#   Linux:   cswap_<version>_amd64.deb, cswap_<version>_amd64.AppImage and
+#            cswap-<version>-1.x86_64.rpm, built on Ubuntu 22.04 so the glibc
+#            they need is no newer than 2.35.
+# Their names never collide with the CLI assets `cswap upgrade` looks up.
 #
 # Linux builds are static musl binaries: one file runs on any distribution
 # and glibc version, and the TLS stack is rustls, so there is no OpenSSL to
@@ -97,12 +108,90 @@ jobs:
           path: assets/*
           if-no-files-found: error
 
-  # TODO(tray): a `tray` job that bundles the Tauri tray app (apps/tray) per
-  # platform (tauri-apps/tauri-action) and attaches its installers to the
-  # release, with `release` depending on it. Its owner wires this up.
+  tray:
+    needs: check-version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install the tray app's Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev patchelf file
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/tray/pnpm-lock.yaml
+      - name: Install the frontend's dependencies
+        working-directory: apps/tray
+        run: pnpm install --frozen-lockfile
+      # Tauri's externalBin wants the sidecar at binaries/cswap-<target>; it
+      # installs it as plain `cswap` beside `cswap-tray`.
+      - name: Build the cswap sidecar
+        shell: bash
+        run: |
+          ext=""
+          case "$TARGET" in *windows*) ext=".exe" ;; esac
+          cargo build --release --locked -p cswap --bin cswap --target "$TARGET"
+          mkdir -p apps/tray/src-tauri/binaries
+          cp "target/$TARGET/release/cswap$ext" "apps/tray/src-tauri/binaries/cswap-$TARGET$ext"
+      - name: Bundle
+        working-directory: apps/tray
+        run: pnpm tauri build --ci --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json
+      - name: Collect the installers
+        shell: bash
+        run: |
+          bundle="target/$TARGET/release/bundle"
+          mkdir -p assets
+          shopt -s nullglob
+          case "$TARGET" in
+            *apple-darwin)
+              cp "$bundle"/dmg/*.dmg assets/
+              dmg=$(basename "$bundle"/dmg/*.dmg .dmg)
+              tar -C "$bundle/macos" -czf "assets/$dmg.app.tar.gz" cswap.app
+              ;;
+            *windows*)
+              cp "$bundle"/nsis/*-setup.exe "$bundle"/msi/*.msi assets/
+              ;;
+            *linux*)
+              cp "$bundle"/deb/*.deb "$bundle"/appimage/*.AppImage "$bundle"/rpm/*.rpm assets/
+              ;;
+          esac
+          ls -l assets
+          for f in assets/*; do
+            case "$f" in *"$VERSION"*) ;; *) echo "::error::$f does not name $VERSION"; exit 1 ;; esac
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-tray-${{ matrix.target }}
+          path: assets/*
+          if-no-files-found: error
 
   release:
-    needs: [check-version, build]
+    needs: [check-version, build, tray]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -1,7 +1,7 @@
 # Install on Windows
 
-For 64-bit Windows 10 and 11 (x86_64). The CLI comes from a release zip; the tray app is built
-from source for now.
+For 64-bit Windows 10 and 11 (x86_64). The CLI comes from a release zip, the tray app from an
+installer on the same release. The installer also brings `cswap`, so with it step 1 is optional.
 
 ## 1. Install the CLI
 
@@ -9,7 +9,7 @@ Download `cswap-<version>-x86_64-pc-windows-msvc.zip` and `SHA256SUMS` from
 [Releases](https://github.com/tyevco/claude-swap-rs/releases). In PowerShell:
 
 ```powershell
-$Version = "0.1.0"   # the release you want
+$Version = "0.1.1"   # the release you want
 $Zip = "cswap-$Version-x86_64-pc-windows-msvc.zip"
 (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()   # compare with its line in SHA256SUMS
 $Dest = "$env:LOCALAPPDATA\Programs\cswap"
@@ -54,7 +54,29 @@ This registers a scheduled task, `cswap-auto`, that runs `cswap auto` hidden at 
 admin rights) and logs to `cswap-auto.log` in the backup root. See
 [Background service](../use/service.md).
 
-## 4. Build the tray app (optional)
+## 4. Install the tray app (optional)
+
+### From a release
+
+Download `cswap_<version>_x64-setup.exe` from
+[Releases](https://github.com/tyevco/claude-swap-rs/releases), check it against `SHA256SUMS`
+(`(Get-FileHash .\cswap_<version>_x64-setup.exe).Hash.ToLower()`) and run it.
+
+The installer is not code-signed, so SmartScreen shows "Windows protected your PC": choose
+**More info ▸ Run anyway**. It installs for your user only, with no admin rights:
+
+- `cswap-tray.exe` and `cswap.exe` go into `%LOCALAPPDATA%\cswap`, with a Start menu entry.
+- That folder is added to your user `PATH`, so a terminal opened afterwards runs `cswap`. If you
+  also installed the CLI in step 1, the folder listed first on `PATH` wins; keep one of the two.
+- Uninstalling (Settings ▸ Apps) removes the folder from `PATH` again.
+
+The app's **Sign in to another account…** runs the `cswap.exe` beside it. Installing a newer
+release over it updates both.
+
+`cswap_<version>_x64_en-US.msi` is the same app for managed installs: it asks for admin rights,
+installs into `%ProgramFiles%\cswap` for every user and does not change `PATH`.
+
+### From source
 
 You need the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#windows): the
 Microsoft C++ Build Tools ("Desktop development with C++") and WebView2, which Windows 10 (since
@@ -68,11 +90,15 @@ npx -y pnpm@9.15.0 tauri build
 ```
 
 The installers land in `target\release\bundle\msi\` and `target\release\bundle\nsis\` at the
-repository root. They are unsigned, so SmartScreen warns: choose **More info ▸ Run anyway** (see
-[Unsigned app warnings](../reference/troubleshooting.md#unsigned-app-warnings)).
+repository root. A source build does not bundle `cswap.exe`; **Sign in** then runs the one on your
+`PATH`.
 
-`cswap tui`, `cswap watch` and `cswap menubar` start the app when `cswap-tray.exe` sits in the
-same folder as `cswap.exe`; copy it there, or start the app from the Start menu.
+### Opening it
+
+`cswap tui`, `cswap watch` and `cswap menubar` start the app from beside `cswap.exe`, from
+`%LOCALAPPDATA%\cswap` or `%ProgramFiles%\cswap`, or from your `PATH`; otherwise start it from the
+Start menu. Unsigned-app details:
+[Unsigned app warnings](../reference/troubleshooting.md#unsigned-app-warnings).
 
 ![The dashboard on Windows](/screenshots/windows-overview-light.png){.only-light}
 ![The dashboard on Windows](/screenshots/windows-overview-dark.png){.only-dark}

@@ -46,8 +46,8 @@ Neither the CLI nor the tray app is code-signed or notarized yet.
 | Platform | What you see | What to do |
 |---|---|---|
 | macOS, CLI | "cswap cannot be opened because the developer cannot be verified" | Only for browser downloads: `xattr -d com.apple.quarantine /path/to/cswap` |
-| macOS, app | "cswap.app cannot be opened" | Right-click ▸ **Open**, or System Settings ▸ Privacy & Security ▸ **Open Anyway** |
-| Windows | "Windows protected your PC" (SmartScreen) | **More info ▸ Run anyway** |
+| macOS, app | "cswap.app cannot be opened" | System Settings ▸ Privacy & Security ▸ **Open Anyway** (right-click ▸ **Open** on macOS 14 and older), or `xattr -dr com.apple.quarantine /Applications/cswap.app` |
+| Windows | "Windows protected your PC" (SmartScreen), for the installer or the zip's `cswap.exe` | **More info ▸ Run anyway** |
 
 Check downloads against `SHA256SUMS` from the same release first. `cswap upgrade` refuses a binary
 whose checksum does not match.

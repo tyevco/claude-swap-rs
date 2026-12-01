@@ -10,9 +10,9 @@ formats what the core reports and hosts its auto-switch engine.
 
 ## Running it
 
-Installing it: [macOS](../install/macos.md#_4-build-the-tray-app-optional),
-[Windows](../install/windows.md#_4-build-the-tray-app-optional),
-[Linux](../install/linux-debian.md#_4-build-the-tray-app-optional). For development, from
+Installing it: [macOS](../install/macos.md#_4-install-the-tray-app-optional),
+[Windows](../install/windows.md#_4-install-the-tray-app-optional),
+[Linux](../install/linux-debian.md#_4-install-the-tray-app-optional). For development, from
 `apps/tray` (Node 24 and pnpm):
 
 ```sh
@@ -20,6 +20,11 @@ pnpm install
 pnpm tauri dev      # dev build against the Vite dev server
 pnpm tauri build    # release bundle (.app/.dmg, .msi, .deb/.AppImage)
 ```
+
+The release workflow builds `cswap` for the target first, copies it to
+`src-tauri/binaries/cswap-<target>`, and adds `--config src-tauri/tauri.release.conf.json`,
+which bundles it beside `cswap-tray` as a Tauri sidecar (`externalBin`). That file is kept
+out of `tauri.conf.json` because Tauri checks that a sidecar exists at every build.
 
 `pnpm build` type-checks and builds the frontend alone. The Rust side builds with the
 rest of the workspace (`cargo test --all`); on Linux it needs WebKitGTK 4.1 and the

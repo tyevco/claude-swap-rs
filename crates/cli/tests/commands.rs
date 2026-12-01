@@ -163,12 +163,20 @@ fn upgrade_is_dispatched_and_never_leaves_the_sandbox() {
 
 static LAUNCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-fn record_launch(_exe: Option<&std::path::Path>, arg: &str) -> std::io::Result<()> {
+fn record_launch(
+    _env: &cswap_core::Env,
+    _exe: Option<&std::path::Path>,
+    arg: &str,
+) -> std::io::Result<()> {
     LAUNCHED.lock().unwrap().push(arg.to_string());
     Ok(())
 }
 
-fn no_app(_exe: Option<&std::path::Path>, _arg: &str) -> std::io::Result<()> {
+fn no_app(
+    _env: &cswap_core::Env,
+    _exe: Option<&std::path::Path>,
+    _arg: &str,
+) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::NotFound,
         "the cswap tray app is not installed",
@@ -210,7 +218,11 @@ fn a_missing_tray_app_is_reported() {
         "{}",
         out.err
     );
-    assert!(out.err.contains("Build it from source"), "{}", out.err);
+    assert!(
+        out.err.contains("Install it from the latest release"),
+        "{}",
+        out.err
+    );
 }
 
 #[test]
