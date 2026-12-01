@@ -45,5 +45,16 @@
         "installerHooks": "windows/installer-hooks.nsh"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0QzZBNjY3QjMxNEFDQUMKUldTc3JCU3paNmJHMUhpNHQvMFBrN0VwZE14YVpRUDhLYnNvSnlyMC9zTnFvZXhURlpSSkNOVGkK",
+      "endpoints": [
+        "https://github.com/tyevco/claude-swap-rs/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

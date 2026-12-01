@@ -65,6 +65,7 @@ export default defineConfig({
           { text: 'Auto-switch rules', link: '/reference/auto-switch' },
           { text: 'JSON output', link: '/reference/json-output' },
           { text: 'Architecture', link: '/reference/architecture' },
+          { text: 'Releasing', link: '/reference/releasing' },
           { text: 'Troubleshooting and FAQ', link: '/reference/troubleshooting' },
         ],
       },

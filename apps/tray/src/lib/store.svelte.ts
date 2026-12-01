@@ -1,5 +1,5 @@
 // App-wide state: the latest snapshot, settings, toasts and dialogs.
-import { api, errorText, type EngineView, type SettingsView, type SnapshotView } from "./api";
+import { api, errorText, type EngineView, type SettingsView, type SnapshotView, type UpdateView } from "./api";
 
 export const app = $state({
   ready: false,
@@ -9,7 +9,19 @@ export const app = $state({
   busy: false,
   toast: null as { text: string; error: boolean } | null,
   dialog: null as { kind: "add" | "add-token" | "remove"; number?: string } | null,
+  update: null as UpdateView | null,
+  /** The update version whose banner was dismissed this session. */
+  updateDismissed: null as string | null,
 });
+
+/** Install the update on offer; the app relaunches when it is done. */
+export async function installUpdate() {
+  try {
+    await api.installUpdate();
+  } catch (e) {
+    toast(`Update failed: ${errorText(e)}`, true);
+  }
+}
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 

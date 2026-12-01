@@ -19,12 +19,14 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::app_menu::{self, AppMenuInput, ServiceMenu};
 use crate::format;
 use crate::launch::{self, View};
 use crate::menu_model::{self, Action, MenuInput, Node, Predefined};
 use crate::state::{Core, LogEntry};
+use crate::update::{self, ServiceFix, ServicePlan, UpdateView, Updates};
 use crate::view::{EngineView, SnapshotView};
 
 const TRAY_ID: &str = "cswap";
@@ -81,6 +83,10 @@ pub struct Shared {
     drawn: Mutex<Option<(String, String, bool)>>,
     /// The application menu last set, so it is rebuilt only on a change.
     app_menu: Mutex<Option<Vec<Node>>>,
+    /// Self-update state ([`update`]).
+    updates: Mutex<Updates>,
+    /// The update the last check found, ready to install.
+    pending: Mutex<Option<tauri_plugin_updater::Update>>,
 }
 
 impl Shared {
@@ -100,6 +106,15 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first_view = launch::requested_view(&args);
     let shared = Arc::new(Shared::default());
+    let env = cswap_core::Env::from_process();
+    *lock(&shared.updates) = Updates::new(
+        env!("CARGO_PKG_VERSION"),
+        update::install_support(
+            env.platform,
+            cfg!(debug_assertions),
+            env.var_nonempty("APPIMAGE").is_some(),
+        ),
+    );
     let builder = tauri::Builder::default();
     // A demo build runs beside a real install: it neither hands off to a
     // running app nor registers a login item.
@@ -120,6 +135,7 @@ pub fn run() {
         ));
     builder
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             status,
@@ -143,6 +159,9 @@ pub fn run() {
             hide_window,
             service_action,
             check_once,
+            update_status,
+            check_update,
+            install_update,
         ])
         .setup(move |app| {
             setup(app, first_view)?;
@@ -228,6 +247,8 @@ fn start<R: Runtime>(app: AppHandle<R>) {
     let _ = shared.core.set(core.clone());
     // Before the engine: an installed background service hosts auto-switch.
     core.check_service();
+    service_after_update(&app, &core);
+    lock(&shared.updates).set_service_note(update::service_note(&service_plan(&core)));
     if let Err(e) = core.ensure_engine() {
         notify(&app, "Auto-switch failed to start", &e);
     }
@@ -259,6 +280,10 @@ fn start<R: Runtime>(app: AppHandle<R>) {
     let _ = std::thread::Builder::new()
         .name("cswap-refresh".into())
         .spawn(move || refresh_loop(a, c));
+    let (a, c) = (app.clone(), core.clone());
+    let _ = std::thread::Builder::new()
+        .name("cswap-updates".into())
+        .spawn(move || update_loop(a, c));
     let _ = std::thread::Builder::new()
         .name("cswap-sync".into())
         .spawn(move || sync_loop(app, core));
@@ -444,6 +469,7 @@ fn draw<R: Runtime>(app: &AppHandle<R>, core: &Core) {
     let auto = core.autoswitch_settings();
     let start_at_login = start_at_login(app);
     let svc = core.service_status();
+    let offer = lock(&shared(app).updates).menu_offer();
     let service = (
         svc.as_ref().is_some_and(|s| s.installed),
         svc.as_ref().is_some_and(|s| s.running),
@@ -458,6 +484,7 @@ fn draw<R: Runtime>(app: &AppHandle<R>, core: &Core) {
         window_visible: window_visible(app),
         history: &history,
         now: core.now(),
+        update: offer.as_ref().map(|(v, i)| (v.as_str(), *i)),
     });
     let app_nodes = app_menu::build(&AppMenuInput {
         snapshot: snap.as_ref(),
@@ -470,6 +497,7 @@ fn draw<R: Runtime>(app: &AppHandle<R>, core: &Core) {
             pid: svc.as_ref().and_then(|s| s.pid),
         },
         macos: cfg!(target_os = "macos"),
+        update: offer.as_ref().map(|(v, i)| (v.as_str(), *i)),
     });
     apply(app, nodes, title);
     apply_app_menu(app, app_nodes);
@@ -644,16 +672,7 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
         }
         Action::OpenSettings => return show(app, view_intent("settings")),
         Action::Navigate(v) => return show(app, view_intent(v)),
-        Action::OpenDocs => {
-            let (cmd, args) = launch::open_url_command(
-                cswap_core::Env::from_process().platform,
-                app_menu::DOCS_URL,
-            );
-            if let Err(e) = std::process::Command::new(&cmd).args(&args).spawn() {
-                notify(app, "cswap", &format!("{cmd}: {e}"));
-            }
-            return;
-        }
+        Action::OpenDocs => return open_url(app, app_menu::DOCS_URL),
         _ => {}
     }
     let app = app.clone();
@@ -815,6 +834,28 @@ fn handle_action<R: Runtime>(
             }
         }
         Action::OpenDashboard => show(app, intent(View::Overview)),
+        Action::CheckForUpdates => {
+            let view = check_for_updates(app, core, true);
+            match view.phase {
+                update::Phase::Available => show(app, view_intent("settings")),
+                update::Phase::Checking | update::Phase::Installing => {}
+                update::Phase::UpToDate => notify(
+                    app,
+                    "cswap is up to date",
+                    &format!("You have the latest version, {}.", view.current),
+                ),
+                _ => notify(
+                    app,
+                    "Couldn't check for updates",
+                    view.error.as_deref().unwrap_or("Try again later."),
+                ),
+            }
+        }
+        Action::InstallUpdate => {
+            if let Err(e) = install_update_now(app, core) {
+                notify(app, "Update failed", &e);
+            }
+        }
         Action::RefreshNow => shared.refresher.request(true),
         Action::Quit
         | Action::HideDashboard
@@ -825,6 +866,217 @@ fn handle_action<R: Runtime>(
         | Action::OpenDocs => {}
     }
     after_change(app, shared, core);
+}
+
+fn open_url<R: Runtime>(app: &AppHandle<R>, url: &str) {
+    let (cmd, args) = launch::open_url_command(cswap_core::Env::from_process().platform, url);
+    if let Err(e) = std::process::Command::new(&cmd).args(&args).spawn() {
+        notify(app, "cswap", &format!("{cmd}: {e}"));
+    }
+}
+
+// -- updates -------------------------------------------------------------------
+
+/// How long a check may take.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the download may take.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// The first automatic check waits this long after launch.
+const FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
+
+fn update_view<R: Runtime>(app: &AppHandle<R>) -> UpdateView {
+    let shared = shared(app);
+    let auto = shared
+        .core
+        .get()
+        .is_some_and(|c| c.settings().check_for_updates);
+    lock(&shared.updates).view(auto)
+}
+
+fn emit_update<R: Runtime>(app: &AppHandle<R>) {
+    let _ = app.emit("update", update_view(app));
+    redraw(app);
+}
+
+/// The `cswap` installed beside this app's executable.
+fn bundled_cli() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    update::bundled_cli(exe.parent(), cswap_core::Env::from_process().platform)
+}
+
+fn service_plan(core: &Core) -> ServicePlan {
+    update::service_plan(core.service_status().as_ref(), bundled_cli().as_deref())
+}
+
+/// Automatic checks: release builds only, while the setting is on.
+fn update_loop<R: Runtime>(app: AppHandle<R>, core: Arc<Core>) {
+    if cfg!(debug_assertions) || cfg!(feature = "demo") {
+        return;
+    }
+    let shared = shared(&app);
+    std::thread::sleep(FIRST_CHECK_DELAY);
+    loop {
+        if core.settings().check_for_updates && lock(&shared.updates).due(core.now()) {
+            check_for_updates(&app, &core, false);
+        }
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// Look for a newer release (blocking). A failure is recorded in the view and
+/// logged; only a check the user asked for reports it. An update found by an
+/// automatic check is announced once per version.
+fn check_for_updates<R: Runtime>(app: &AppHandle<R>, core: &Core, manual: bool) -> UpdateView {
+    let shared = shared(app);
+    {
+        let mut updates = lock(&shared.updates);
+        if !updates.begin_check(core.now()) {
+            drop(updates);
+            return update_view(app);
+        }
+        updates.set_service_note(update::service_note(&service_plan(core)));
+    }
+    emit_update(app);
+    let before_exit = shared.clone();
+    let result = tauri::async_runtime::block_on(async {
+        app.updater_builder()
+            .timeout(CHECK_TIMEOUT)
+            // Windows: the installer starts and this process exits at once.
+            .on_before_exit(move || {
+                if let Some(core) = before_exit.core.get() {
+                    core.engine.stop();
+                }
+            })
+            .build()?
+            .check()
+            .await
+    });
+    let announce = match result {
+        Ok(found) => {
+            let offer = found.as_ref().map(|u| (u.version.clone(), u.body.clone()));
+            *lock(&shared.pending) = found;
+            let mut updates = lock(&shared.updates);
+            updates.checked(core.now(), offer);
+            // A version the user saw by asking is not announced again.
+            updates.announce().filter(|_| !manual)
+        }
+        Err(e) => {
+            log::info!(target: "cswap::tray", "update check failed: {e}");
+            lock(&shared.updates).check_failed(core.now(), e.to_string());
+            None
+        }
+    };
+    if let Some(version) = announce {
+        notify(
+            app,
+            &format!("cswap {version} is available"),
+            "Install it from the dashboard or the menu; cswap restarts on the new version.",
+        );
+    }
+    emit_update(app);
+    update_view(app)
+}
+
+/// Download, verify and install the update on offer, then relaunch (blocking;
+/// on Windows the installer ends this process itself). Where this copy cannot
+/// install it, the release page opens instead.
+fn install_update_now<R: Runtime>(app: &AppHandle<R>, core: &Core) -> Result<(), String> {
+    let shared = shared(app);
+    let view = update_view(app);
+    if view.version.is_some() && !view.installable {
+        open_url(app, update::RELEASES_PAGE);
+        return Ok(());
+    }
+    let Some(mut pending) = lock(&shared.pending).clone() else {
+        return Err("No update is on offer; check for updates first.".into());
+    };
+    if !lock(&shared.updates).begin_install() {
+        return Err("An update is already installing.".into());
+    }
+    emit_update(app);
+    pending.timeout = Some(DOWNLOAD_TIMEOUT);
+
+    // The service running the bundled cswap runs again on the new build once
+    // the app relaunches; on Windows it must stop first, or the installer
+    // cannot replace its executable.
+    let restart_service = service_plan(core) == ServicePlan::Bundled { running: true };
+    if restart_service {
+        if let Err(e) = update::write_marker(&core.env, &core.switcher.backup_dir) {
+            log::warn!(target: "cswap::tray", "could not record the service restart: {e}");
+        }
+        #[cfg(windows)]
+        if let Err(e) = core.service_action(&Action::ServiceStop) {
+            log::warn!(target: "cswap::tray", "could not stop the service for the update: {e}");
+        }
+    }
+
+    let mut done: u64 = 0;
+    let mut shown = None;
+    let result = tauri::async_runtime::block_on(pending.download_and_install(
+        |chunk, total| {
+            done += chunk as u64;
+            let pct = {
+                let mut updates = lock(&shared.updates);
+                updates.progress(done, total);
+                updates.view(false).progress.map(|p| (p * 100.0) as u32)
+            };
+            if pct != shown {
+                shown = pct;
+                let _ = app.emit("update", update_view(app));
+            }
+        },
+        || {},
+    ));
+    match result {
+        Ok(()) => {
+            log::info!(target: "cswap::tray", "update installed; relaunching");
+            core.engine.stop();
+            app.request_restart();
+            Ok(())
+        }
+        Err(e) => {
+            let error = e.to_string();
+            log::warn!(target: "cswap::tray", "update failed: {error}");
+            if restart_service {
+                update::take_marker(&core.env, &core.switcher.backup_dir);
+                #[cfg(windows)]
+                if let Err(e) = core.service_action(&Action::ServiceStart) {
+                    log::warn!(target: "cswap::tray", "could not start the service again: {e}");
+                }
+            }
+            lock(&shared.updates).install_failed(error.clone());
+            emit_update(app);
+            Err(error)
+        }
+    }
+}
+
+/// After an update (or an install by hand): the background service, when it
+/// runs this app's bundled cswap, is restarted onto this build.
+fn service_after_update<R: Runtime>(app: &AppHandle<R>, core: &Core) {
+    let marker = update::take_marker(&core.env, &core.switcher.backup_dir);
+    let status = core.service_status();
+    let plan = update::service_plan(status.as_ref(), bundled_cli().as_deref());
+    let version = app.package_info().version.to_string();
+    let fix = update::after_launch(
+        &plan,
+        marker,
+        status.as_ref().and_then(|s| s.version.as_deref()),
+        &version,
+    );
+    let action = match fix {
+        Some(ServiceFix::Restart) => Action::ServiceRestart,
+        Some(ServiceFix::Start) => Action::ServiceStart,
+        None => return,
+    };
+    match core.service_action(&action) {
+        Ok(_) => log::info!(target: "cswap::tray", "background service moved onto cswap {version}"),
+        Err(e) => notify(
+            app,
+            "Background service",
+            &format!("Couldn't restart the background service on cswap {version}: {e}"),
+        ),
+    }
 }
 
 /// Run a service action and say how it went.
@@ -1149,6 +1401,23 @@ async fn service_action(
         r
     })
     .await
+}
+
+#[tauri::command]
+fn update_status(app: AppHandle) -> UpdateView {
+    update_view(&app)
+}
+
+/// Check for a newer release now; the view after the check.
+#[tauri::command]
+async fn check_update(app: AppHandle, state: SharedState<'_>) -> Result<UpdateView, String> {
+    blocking(&state, move |core| Ok(check_for_updates(&app, &core, true))).await
+}
+
+/// Install the update on offer and relaunch.
+#[tauri::command]
+async fn install_update(app: AppHandle, state: SharedState<'_>) -> Result<(), String> {
+    blocking(&state, move |core| install_update_now(&app, &core)).await
 }
 
 /// One dry-run engine tick; its log entries.

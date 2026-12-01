@@ -14,6 +14,7 @@
 //! | [`view`] | the dashboard's snapshot shape: lines, pace, ranked candidates (pure) |
 //! | [`engine`] | hosting the core engine on a thread; notifications from its events |
 //! | [`launch`] | launch arguments (`--dashboard`, `--watch`, `--auto`) and the `cswap login` terminal |
+//! | [`update`] | self-update from GitHub releases: when to check, what to show, the service after |
 //! | [`state`] | the state over one `Switcher`, every account operation, and the background service's hosting (blocking) |
 //! | `app` | the Tauri wiring: tray, worker threads, commands |
 //!
@@ -29,6 +30,7 @@ pub mod launch;
 pub mod menu_model;
 pub mod settings;
 pub mod state;
+pub mod update;
 pub mod view;
 
 mod app;

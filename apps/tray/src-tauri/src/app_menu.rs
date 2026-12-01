@@ -11,7 +11,7 @@
 use cswap_core::models::AccountsSnapshot;
 
 use crate::format::account_name;
-use crate::menu_model::{Action, Node, Predefined, auto_switch_checked, per_account};
+use crate::menu_model::{Action, Node, Predefined, auto_switch_checked, per_account, update_item};
 use crate::settings::TraySettings;
 
 /// The repository whose docs Help opens.
@@ -44,6 +44,8 @@ pub struct AppMenuInput<'a> {
     pub service: ServiceMenu,
     /// Build the macOS app menu (else a File menu).
     pub macos: bool,
+    /// A newer release on offer: its version, and whether this copy installs it.
+    pub update: Option<(&'a str, bool)>,
 }
 
 /// The menu bar: one submenu per top-level menu.
@@ -54,6 +56,7 @@ pub fn build(input: &AppMenuInput<'_>) -> Vec<Node> {
             "cswap",
             vec![
                 Node::Predefined(Predefined::About),
+                update_item(input.update),
                 Node::shortcut("Settings…", Action::OpenSettings, "CmdOrCtrl+,"),
                 Node::Separator,
                 Node::Predefined(Predefined::Hide),
@@ -103,13 +106,15 @@ pub fn build(input: &AppMenuInput<'_>) -> Vec<Node> {
             Node::item("Bring All to Front", Action::BringToFront),
         ],
     ));
-    menus.push(Node::submenu(
-        "Help",
-        vec![
-            Node::item("cswap documentation", Action::OpenDocs),
-            Node::item("Open log file", Action::OpenLog),
-        ],
-    ));
+    let mut help = vec![
+        Node::item("cswap documentation", Action::OpenDocs),
+        Node::item("Open log file", Action::OpenLog),
+    ];
+    // macOS keeps it in the app menu, where Mac apps put it.
+    if !input.macos {
+        help.extend([Node::Separator, update_item(input.update)]);
+    }
+    menus.push(Node::submenu("Help", help));
     menus
 }
 
@@ -276,6 +281,7 @@ mod tests {
             strategies: &STRATEGIES,
             service,
             macos,
+            update: None,
         })
     }
 
@@ -298,6 +304,7 @@ mod tests {
             labels(sub(&mac, "cswap")),
             [
                 "About",
+                "Check for updates…",
                 "Settings…",
                 "---",
                 "Hide",
@@ -445,6 +452,16 @@ mod tests {
         }));
         assert_eq!(
             labels(sub(&m, "Help")),
+            [
+                "cswap documentation",
+                "Open log file",
+                "---",
+                "Check for updates…"
+            ]
+        );
+        let mac = menu(true, ServiceMenu::default());
+        assert_eq!(
+            labels(sub(&mac, "Help")),
             ["cswap documentation", "Open log file"]
         );
     }

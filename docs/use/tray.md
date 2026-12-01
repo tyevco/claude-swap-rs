@@ -38,7 +38,7 @@ app indicator library (see `.github/workflows/ci.yml`).
 | Switch | Every account; click one to switch, or **Switch to best**, **Next available**, **Rotate to next** |
 | Watch | A grid of every account's card, hands-off until **Switch…** arms one pick |
 | Auto | Who runs auto-switch, **Check now** (one dry-run tick), the next best account and the decision log |
-| Settings | Appearance, tray title, the `autoswitch.*` settings and switch history |
+| Settings | Appearance, tray title, the `autoswitch.*` settings, [updates](#updates) and switch history |
 
 ::: details Screenshots of each view
 **Switch**
@@ -97,14 +97,14 @@ rebuilt when the accounts, settings or service state change.
 
 | Menu | Items |
 |---|---|
-| cswap (macOS) | About cswap, Settings… (⌘,), Hide (⌘H), Hide Others, Show All, Quit (⌘Q) |
+| cswap (macOS) | About cswap, Check for updates…, Settings… (⌘,), Hide (⌘H), Hide Others, Show All, Quit (⌘Q) |
 | File (Windows, Linux) | Settings… (Ctrl+,), Quit (Ctrl+Q) |
 | Edit | Undo, Redo, Cut, Copy, Paste, Select All (the OS's own, for text fields) |
 | Accounts | Switch to ▸ (active checked, disabled and fallback marked), Rotate to next, Switch to best, Next available, Add account ▸, Fallback ▸, Disable / enable ▸, Remove… ▸, Refresh now (Cmd/Ctrl+R) |
 | Auto-switch | Enabled, Strategy ▸, Run one check now (a dry-run tick, shown in the Auto view), Background service ▸ (status, Install, Uninstall, Start, Stop, Restart) |
 | View | Overview, Switch, Watch, Auto, Settings (Cmd/Ctrl+1 to 5) |
 | Window | Minimize (Cmd/Ctrl+M), Hide dashboard (Cmd/Ctrl+W), Bring All to Front |
-| Help | cswap documentation (the repository), Open log file |
+| Help | cswap documentation (the repository), Open log file, Check for updates… (Windows, Linux) |
 
 ## The tray
 
@@ -119,7 +119,8 @@ The menu matches the Python menu bar, plus a **Fallback account** submenu and a
 token open the dashboard, which asks for confirmation and the token.
 
 The first row names who runs auto-switch: this app or the background service. Settings
-has **Run auto-switch as a background service**.
+has **Run auto-switch as a background service**. **Check for updates…** sits above **Quit**,
+and becomes **Install cswap X and restart** while an update is on offer.
 
 Notifications: a manual switch, an automatic switch, entering or leaving a fallback
 account (by any route), a quarantined account, all accounts exhausted, a configuration
@@ -161,6 +162,38 @@ background service**, the application menu's Auto-switch ▸ Background service,
 
 The app checks the service every 5 seconds. Uninstalling it moves auto-switch back into
 the app, on if it was on.
+
+## Updates
+
+The app updates itself from GitHub releases, and the `cswap` it carries with it. It checks
+at launch and every 6 hours while Settings ▸ **Check for updates automatically** is on (the
+default); a failed check is retried after 30 minutes and never shown. **Check for updates**
+is also in Settings, the tray menu and the application menu.
+
+When a newer release exists, a banner above every view offers **Install & restart** (or
+**Later**, for this session), and the first time the app finds that version it sends one
+notification. Installing downloads the release's update bundle, checks its signature
+against the public key built into the app, installs it and relaunches:
+
+| Installed from | What the update replaces |
+|---|---|
+| macOS `.dmg` or `.app.tar.gz` | `cswap.app`, where it is |
+| Windows `-setup.exe` | The per-user install, through the new setup in passive mode |
+| Windows `.msi` | The machine-wide install, through the new `.msi` (Windows asks for admin rights) |
+| AppImage | The AppImage file you ran |
+| `.deb` or `.rpm` | Nothing: the banner links to the release page, and the package manager installs the new package |
+
+A development build (`pnpm tauri dev`, or a debug build) never checks on its own and does
+not install. Only final releases are offered; a pre-release never is.
+
+**The background service.** If the service runs the app's own `cswap` (installed from
+the app's Settings), it is restarted on the new version once the updated app starts; on
+Windows it is stopped while the installer replaces `cswap.exe`. If it runs another `cswap`
+(the CLI in `~/.local/bin`, say), the update leaves it alone and Settings says so; update
+that copy with `cswap upgrade`. A copy inside the app refuses `cswap upgrade` and points
+here instead.
+
+How releases are signed: [Releasing](../reference/releasing.md).
 
 ## Settings
 

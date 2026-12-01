@@ -5,8 +5,9 @@
 #   cswap-<version>-<target>.tar.gz (.zip on Windows): `cswap` and its
 #     `claude-swap` alias, README and LICENSE. Homebrew installs from these.
 #   cswap-<target> (.exe on Windows): the bare binary `cswap upgrade` downloads.
-#   SHA256SUMS: `sha256sum` lines for every asset (the tray installers
-#     included); `cswap upgrade` refuses a binary that does not match its line.
+#   SHA256SUMS: `sha256sum` lines for every asset (the tray installers,
+#     their updater signatures and latest.json included); `cswap upgrade`
+#     refuses a binary that does not match its line.
 #
 # Tray app installers (the `tray` job), unsigned, each carrying `cswap`
 # beside `cswap-tray` as a Tauri sidecar (tauri.release.conf.json):
@@ -18,6 +19,17 @@
 #            cswap-<version>-1.x86_64.rpm, built on Ubuntu 22.04 so the glibc
 #            they need is no newer than 2.35.
 # Their names never collide with the CLI assets `cswap upgrade` looks up.
+#
+# App self-update (tauri-plugin-updater): with the TAURI_SIGNING_PRIVATE_KEY
+# and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets set, the tray job also signs
+# the bundles the updater installs -- the macOS .app.tar.gz, the Windows
+# -setup.exe and .msi, the Linux .AppImage -- each with a `<asset>.sig`, and
+# the release job writes latest.json (version, notes, pub_date, a url and
+# signature per platform), which the app reads from
+# releases/latest/download/latest.json. Without the secret the installers are
+# still built and released, unsigned for the updater and with no latest.json,
+# so installed apps do not offer that release; the run warns. The key is
+# described in docs/reference/releasing.md.
 #
 # Linux builds are static musl binaries: one file runs on any distribution
 # and glibc version, and the TLS stack is rustls, so there is no OpenSSL to
@@ -164,9 +176,23 @@ jobs:
           cargo build --release --locked -p cswap --bin cswap --target "$TARGET" --target-dir target/sidecar
           mkdir -p apps/tray/src-tauri/binaries
           cp "target/sidecar/$TARGET/release/cswap$ext" "apps/tray/src-tauri/binaries/cswap-$TARGET$ext"
+      # tauri.release.conf.json turns on createUpdaterArtifacts, which needs
+      # the signing key; without it the updater artifacts are turned off again
+      # so the installers still build.
       - name: Bundle
         working-directory: apps/tray
-        run: pnpm tauri build --ci --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          configs=(--config src-tauri/tauri.release.conf.json)
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: the installers are built without updater signatures, so installed apps will not offer this release as an update."
+            configs+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          pnpm tauri build --ci --target "$TARGET" "${configs[@]}"
       - name: Collect the installers
         shell: bash
         run: |
@@ -177,13 +203,22 @@ jobs:
             *apple-darwin)
               cp "$bundle"/dmg/*.dmg assets/
               dmg=$(basename "$bundle"/dmg/*.dmg .dmg)
-              tar -C "$bundle/macos" -czf "assets/$dmg.app.tar.gz" cswap.app
+              # The updater's signed tarball when there is one (its signature
+              # covers those exact bytes), else the same tarball made here.
+              if [ -f "$bundle/macos/cswap.app.tar.gz.sig" ]; then
+                cp "$bundle/macos/cswap.app.tar.gz" "assets/$dmg.app.tar.gz"
+                cp "$bundle/macos/cswap.app.tar.gz.sig" "assets/$dmg.app.tar.gz.sig"
+              else
+                tar -C "$bundle/macos" -czf "assets/$dmg.app.tar.gz" cswap.app
+              fi
               ;;
             *windows*)
               cp "$bundle"/nsis/*-setup.exe "$bundle"/msi/*.msi assets/
+              for sig in "$bundle"/nsis/*-setup.exe.sig "$bundle"/msi/*.msi.sig; do cp "$sig" assets/; done
               ;;
             *linux*)
               cp "$bundle"/deb/*.deb "$bundle"/appimage/*.AppImage "$bundle"/rpm/*.rpm assets/
+              for sig in "$bundle"/appimage/*.AppImage.sig; do cp "$sig" assets/; done
               ;;
           esac
           ls -l assets
@@ -210,6 +245,41 @@ jobs:
           pattern: assets-*
           path: assets
           merge-multiple: true
+      # The updater looks up `<os>-<arch>-<installer>`, then `<os>-<arch>`.
+      # The app installs on Linux only from an AppImage (a .deb or .rpm copy
+      # is sent to the release page), so linux-x86_64 is the AppImage too.
+      - name: Update manifest
+        working-directory: assets
+        shell: bash
+        run: |
+          shopt -s nullglob
+          sigs=(*.sig)
+          if [ ${#sigs[@]} -eq 0 ]; then
+            echo "::warning::No updater signatures (TAURI_SIGNING_PRIVATE_KEY unset): no latest.json, so installed apps will not offer this release as an update."
+            exit 0
+          fi
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          platforms='{}'
+          add() { # add <file> <key>...
+            local file=$1; shift
+            if [ ! -f "$file" ] || [ ! -f "$file.sig" ]; then
+              echo "::error::$file or its signature is missing"; exit 1
+            fi
+            for key in "$@"; do
+              platforms=$(jq --arg k "$key" --arg url "$base/$file" --rawfile sig "$file.sig" \
+                '. + {($k): {url: $url, signature: ($sig | rtrimstr("\n"))}}' <<< "$platforms")
+            done
+          }
+          add "cswap_${VERSION}_aarch64.app.tar.gz" darwin-aarch64 darwin-aarch64-app
+          add "cswap_${VERSION}_x64.app.tar.gz" darwin-x86_64 darwin-x86_64-app
+          add "cswap_${VERSION}_x64-setup.exe" windows-x86_64 windows-x86_64-nsis
+          add "cswap_${VERSION}_x64_en-US.msi" windows-x86_64-msi
+          add "cswap_${VERSION}_amd64.AppImage" linux-x86_64 linux-x86_64-appimage
+          jq -n --arg version "$VERSION" \
+            --arg notes "Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson platforms "$platforms" \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: $platforms}' > latest.json
+          jq '.platforms |= map_values({url})' latest.json
       - name: Checksums
         working-directory: assets
         run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS

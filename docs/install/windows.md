@@ -70,11 +70,14 @@ The installer is not code-signed, so SmartScreen shows "Windows protected your P
   also installed the CLI in step 1, the folder listed first on `PATH` wins; keep one of the two.
 - Uninstalling (Settings ▸ Apps) removes the folder from `PATH` again.
 
-The app's **Sign in to another account…** runs the `cswap.exe` beside it. Installing a newer
-release over it updates both.
+The app's **Sign in to another account…** runs the `cswap.exe` beside it. The app updates itself
+and that `cswap.exe` with it: when a newer release is out it offers **Install & restart**, which
+runs the new setup without questions and relaunches the app
+([Updates](../use/tray.md#updates)). Installing a newer release by hand over it works too.
 
 `cswap_<version>_x64_en-US.msi` is the same app for managed installs: it asks for admin rights,
-installs into `%ProgramFiles%\cswap` for every user and does not change `PATH`.
+installs into `%ProgramFiles%\cswap` for every user and does not change `PATH`. It updates itself
+the same way, through the newer `.msi`, so each update asks for admin rights.
 
 ### From source
 

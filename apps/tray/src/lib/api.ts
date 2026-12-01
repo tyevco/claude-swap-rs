@@ -104,6 +104,7 @@ export interface TraySettings {
   refresh_interval: number;
   auto_switch_enabled: boolean;
   theme: "auto" | "light" | "dark";
+  check_for_updates: boolean;
 }
 
 export interface SettingsView {
@@ -121,6 +122,23 @@ export interface SettingsView {
   startAtLogin: boolean;
   logPath: string;
   service: ServiceView | null;
+}
+
+/** Self-update state: `src-tauri/src/update.rs`'s `UpdateView`. */
+export interface UpdateView {
+  phase: "idle" | "checking" | "upToDate" | "available" | "installing" | "failed";
+  current: string;
+  version: string | null;
+  notes: string | null;
+  installable: boolean;
+  /** Why this copy cannot install it, and what to do instead. */
+  manual: string | null;
+  serviceNote: string | null;
+  error: string | null;
+  checkedAt: number | null;
+  progress: number | null;
+  auto: boolean;
+  releasesPage: string;
 }
 
 export type PolicyField = "disabled" | "fallback" | "threshold" | "priority" | "alias";
@@ -149,6 +167,9 @@ export const api = {
   hideWindow: () => invoke<void>("hide_window"),
   serviceAction: (action: ServiceAction) => invoke<string>("service_action", { action }),
   checkOnce: () => invoke<LogEntry[]>("check_once"),
+  updateStatus: () => invoke<UpdateView>("update_status"),
+  checkUpdate: () => invoke<UpdateView>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
 };
 
 /** "menu bar" on macOS, "tray" elsewhere. */
