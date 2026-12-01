@@ -13,6 +13,9 @@ use crate::parse::MenubarAction;
 
 /// The tray app's executable name (`mainBinaryName` in `tauri.conf.json`).
 pub const TRAY_BINARY: &str = "cswap-tray";
+/// Where building and installing the tray app is explained.
+pub const TRAY_INSTALL_DOCS: &str =
+    "https://github.com/tyevco/claude-swap-rs/tree/main/docs/install";
 /// Its bundle identifier, for `open -b` on macOS.
 pub const TRAY_BUNDLE_ID: &str = "io.github.tyevco.cswap";
 

@@ -18,10 +18,12 @@ Expand-Archive $Zip -DestinationPath $env:TEMP\cswap -Force
 Copy-Item "$env:TEMP\cswap\cswap-$Version-x86_64-pc-windows-msvc\*.exe" $Dest
 ```
 
-Put that folder on your user `PATH` (no admin rights needed), then open a new terminal:
+Put that folder on your user `PATH` (no admin rights needed). The first line makes it permanent
+for new terminals; the second applies it to the one you have open:
 
 ```powershell
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$Dest", "User")
+$env:Path += ";$Dest"
 cswap --version
 ```
 

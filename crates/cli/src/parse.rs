@@ -466,6 +466,11 @@ const SERVICE_HELP: &str = include_str!("help/service.txt");
 const PROG_PLACEHOLDER: &str = "QQQQQ";
 
 /// Help for a parser whose program name follows the binary's (`_prog_name()`).
+/// The main help text (`cswap help`) for `prog`.
+pub fn main_help(prog: &str) -> String {
+    prog_help(MAIN_TEMPLATE, MAIN_CLAUDE_SWAP, prog)
+}
+
 fn prog_help(template: &str, claude_swap: &str, prog: &str) -> String {
     if prog == "claude-swap" {
         claude_swap.to_string()

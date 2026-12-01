@@ -203,13 +203,27 @@ fn service_actions_point_at_the_apps_start_at_login() {
 #[test]
 fn a_missing_tray_app_is_reported() {
     let h = Home::new();
-    let out = h.run_with(&["tui"], |c| c.launch_app = no_app);
+    let out = h.run_with(&["watch"], |c| c.launch_app = no_app);
     assert_eq!(out.code, 1);
     assert!(
         out.err.contains("could not open the tray app"),
         "{}",
         out.err
     );
+    assert!(out.err.contains("Build it from source"), "{}", out.err);
+}
+
+#[test]
+fn bare_cswap_without_the_tray_app_shows_help() {
+    let h = Home::new();
+    let out = h.run_with(&["tui"], |c| c.launch_app = no_app);
+    assert_eq!(out.code, 0);
+    assert!(
+        out.out.contains("cswap config [set KEY VALUE]"),
+        "{}",
+        out.out
+    );
+    assert!(out.err.contains("isn't installed"), "{}", out.err);
 }
 
 #[test]
